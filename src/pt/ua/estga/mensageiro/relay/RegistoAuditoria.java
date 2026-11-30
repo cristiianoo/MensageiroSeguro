@@ -8,12 +8,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.Signature;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.List;
+
+import pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria;
 
 /**
  * Registo de auditoria com hash encadeado e pontos de controlo assinados.
@@ -42,11 +44,13 @@ public final class RegistoAuditoria implements AutoCloseable {
     private final PrivateKey chaveRelay;
     private final BufferedWriter saida;
 
+    private RuntimeException falha;
+
     private long seq;
     private byte[] ultimoHash;
     private long seqUltimoPonto;
 
-    public RegistoAuditoria(Path ficheiro, PrivateKey chaveRelay)
+    public RegistoAuditoria(Path ficheiro, PrivateKey chaveRelay, PublicKey chavePublicaRelay)
             throws IOException {
 
         this.chaveRelay = chaveRelay;
@@ -58,18 +62,28 @@ public final class RegistoAuditoria implements AutoCloseable {
         seqUltimoPonto = 0;
 
         if (Files.exists(ficheiro)) {
-            List<String> linhas =
-                    Files.readAllLines(ficheiro, StandardCharsets.UTF_8);
-
-            for (String linha : linhas) {
-                String[] p = linha.split("\\|", -1);
-
-                if (p[0].equals("E") && p.length == 6) {
-                    seq = Long.parseLong(p[1]);
-                    ultimoHash = HEX.parseHex(p[5]);
-                } else if (p[0].equals("C") && p.length == 4) {
-                    seqUltimoPonto = Long.parseLong(p[1]);
+            try {
+                // Acrescentar a uma última linha incompleta colaria dois registos.
+                try (var canal = Files.newByteChannel(ficheiro)) {
+                    if (canal.size() > 0) {
+                        canal.position(canal.size() - 1);
+                        var ultimoByte = java.nio.ByteBuffer.allocate(1);
+                        canal.read(ultimoByte);
+                        if (ultimoByte.array()[0] != '\n') {
+                            throw new IOException("Última linha da auditoria incompleta.");
+                        }
+                    }
                 }
+                var estado = VerificadorAuditoria.verificar(ficheiro, chavePublicaRelay);
+                // Não assinamos no reinício um final que nunca foi autenticado.
+                if (estado.ultimoPonto() != estado.sequencia()) {
+                    throw new IOException("Final da auditoria sem ponto assinado; preservar e rever o histórico.");
+                }
+                seq = estado.sequencia();
+                ultimoHash = estado.hash();
+                seqUltimoPonto = estado.ultimoPonto();
+            } catch (Exception erro) {
+                throw new IOException("Auditoria anterior inválida; arranque recusado.", erro);
             }
         }
 
@@ -84,12 +98,11 @@ public final class RegistoAuditoria implements AutoCloseable {
      * @param campos valores sem '|' nem ',' (identidades, códigos)
      */
     public synchronized void registar(String tipo, String... campos) {
+        exigirOperacional();
         try {
+            validarCampo(tipo);
             for (String campo : campos) {
-                if (campo.contains(SEPARADOR) || campo.contains(",")) {
-                    throw new IllegalArgumentException(
-                            "Campo de auditoria inválido.");
-                }
+                validarCampo(campo);
             }
 
             seq++;
@@ -112,31 +125,49 @@ public final class RegistoAuditoria implements AutoCloseable {
                 pontoDeControlo();
             }
         } catch (Exception erro) {
-            // A auditoria não pode falhar em silêncio.
-            System.err.println("Falha no registo de auditoria: "
-                    + erro.getMessage());
+            falha = new IllegalStateException("Auditoria indisponível; operação recusada.", erro);
+            throw falha;
         }
     }
 
     /** Assina o estado atual da cadeia, se houver entradas novas. */
     public synchronized void pontoDeControlo() throws Exception {
-        if (seq == seqUltimoPonto) {
-            return;
+        exigirOperacional();
+        try {
+            if (seq == seqUltimoPonto) {
+                return;
+            }
+
+            String dados = String.join(SEPARADOR,
+                    "C", Long.toString(seq), HEX.formatHex(ultimoHash));
+
+            Signature assinatura = Signature.getInstance("SHA256withRSA");
+            assinatura.initSign(chaveRelay);
+            assinatura.update(dados.getBytes(StandardCharsets.UTF_8));
+
+            saida.write(dados + SEPARADOR
+                    + Base64.getEncoder().encodeToString(assinatura.sign()));
+            saida.newLine();
+            saida.flush();
+
+            seqUltimoPonto = seq;
+        } catch (Exception erro) {
+            falha = new IllegalStateException("Falha no ponto de controlo.", erro);
+            throw falha;
         }
+    }
 
-        String dados = String.join(SEPARADOR,
-                "C", Long.toString(seq), HEX.formatHex(ultimoHash));
+    public synchronized void exigirOperacional() {
+        if (falha != null) {
+            throw falha;
+        }
+    }
 
-        Signature assinatura = Signature.getInstance("SHA256withRSA");
-        assinatura.initSign(chaveRelay);
-        assinatura.update(dados.getBytes(StandardCharsets.UTF_8));
-
-        saida.write(dados + SEPARADOR
-                + Base64.getEncoder().encodeToString(assinatura.sign()));
-        saida.newLine();
-        saida.flush();
-
-        seqUltimoPonto = seq;
+    private static void validarCampo(String campo) {
+        if (campo == null || campo.contains("|") || campo.contains(",")
+                || campo.contains("\n") || campo.contains("\r")) {
+            throw new IllegalArgumentException("Campo de auditoria inválido.");
+        }
     }
 
     /** Função de encadeamento, igual à usada pelo verificador. */
@@ -153,9 +184,9 @@ public final class RegistoAuditoria implements AutoCloseable {
         try {
             pontoDeControlo();
         } catch (Exception erro) {
-            System.err.println("Último ponto de controlo falhou: "
-                    + erro.getMessage());
+            throw new IOException("Último ponto de controlo falhou.", erro);
+        } finally {
+            saida.close();
         }
-        saida.close();
     }
 }

@@ -1,0 +1,49 @@
+APLICAR ESTA REVISÃO NO RAMO ENTREGA-2
+
+Esta pasta é uma cópia revista do ZIP enviado, sem metadados git.
+Não houve alteração ao repositório remoto. O ramo contas não foi utilizado.
+
+1. Guardar uma cópia do teu diretório atual. Dentro do repositório, confirmar:
+   git status
+   git switch entrega-2
+   git status
+A árvore deve estar limpa antes de copiar os ficheiros revistos.
+
+2. Extrair este ZIP para uma pasta separada e copiar o seu conteúdo para a raiz
+do repositório. Inclui src/, scripts/, docs/, evidencias/, README.md e .gitignore.
+Os certificados e dados-relay existentes não fazem parte deste ZIP.
+Conserva as tuas chaves. Não as substituas pelas de outra preparação.
+
+3. Compilar e testar no teu JDK:
+   bash scripts/compilar.sh
+   bash scripts/testar-envelope.sh
+   bash scripts/testar-certificados.sh
+   bash scripts/testar-entrega2.sh
+Seguir docs/VERIFICACAO_ENTREGA2.txt para rede, reinício, TLS e interface.
+
+4. Rever e guardar no ramo existente:
+   git diff --stat
+   git add src scripts docs evidencias README.md .gitignore APLICAR_REVISAO.txt
+   git commit -m "Entrega 2: revê auditoria, armazenamento, testes e documentos"
+   git push origin entrega-2
+
+5. Depois de confirmar os testes, guardar uma etiqueta NOVA:
+   git tag -a entrega-2-2026-11-30 -m "Segunda entrega do Mensageiro Seguro — Grupo 9"
+   git push origin entrega-2-2026-11-30
+Se essa etiqueta já existir, não a substituir: confirmar primeiro a revisão marcada.
+
+6. O main está atrás da entrega-1, segundo o estado fornecido. Para o atualizar
+apenas até à entrega-1, depois de trabalho guardado e com árvore limpa:
+   git fetch origin
+   git switch main
+   git merge --ff-only origin/main
+   git merge --ff-only origin/entrega-1
+   git push origin main
+   git switch entrega-2
+Se o avanço direto falhar, parar e analisar o estado; não forçar nem fazer reset.
+Este passo não é necessário para submeter o ZIP da entrega 2.
+
+7. O ZIP fornecido contém código, documentos e evidências da cópia revista.
+Se fizerem mais alterações locais, criar outro ZIP a partir da versão final,
+excluindo .git/, certificados/, dados-relay/, out/ e outros ZIP.
+Antes de submeter, confirmar no ZIP os quatro documentos DOCX em docs/.

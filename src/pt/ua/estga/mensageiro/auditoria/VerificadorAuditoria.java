@@ -26,7 +26,8 @@ import java.util.Set;
  * Utilização:
  *   VerificadorAuditoria <auditoria.log> <relay.crt> <ca.crt>
  *
- * Código de saída 0 se o registo for íntegro, 1 caso contrário.
+ * Código 0: cadeia coerente e pontos presentes válidos; ver os avisos de
+ * entradas não autenticadas. Código 1: erro; código 2: utilização incorreta.
  */
 public final class VerificadorAuditoria {
 
@@ -45,63 +46,62 @@ public final class VerificadorAuditoria {
         PublicKey chaveRelay = validarCertificadoRelay(
                 Path.of(args[1]), Path.of(args[2]));
 
-        List<String> linhas = Files.readAllLines(
-                Path.of(args[0]), StandardCharsets.UTF_8);
+        Estado estado;
+        try {
+            estado = verificar(Path.of(args[0]), chaveRelay);
+        } catch (Exception erro) {
+            System.err.println("REGISTO INVÁLIDO: " + erro.getMessage());
+            System.exit(1);
+            return;
+        }
+        System.out.println("Cadeia coerente: " + estado.sequencia()
+                + " entradas, " + estado.pontos() + " pontos de controlo válidos.");
+        if (estado.ultimoPonto() < estado.sequencia() || estado.pontos() == 0) {
+            System.out.println("AVISO: o final sem ponto assinado não está autenticado.");
+        }
+        System.out.println("Último ponto assinado: seq=" + estado.ultimoPonto());
+        System.out.println("Guarde fora do relay a linha C completa e o certificado "
+                + "esperado do relay, para comparar verificações futuras.");
+    }
 
-        long seqEsperado = 1;
-        byte[] hashAnterior = new byte[32];
-        long ultimoPontoValido = 0;
+    /** Estado validado, também usado pelo relay antes de retomar o ficheiro. */
+    public record Estado(long sequencia, byte[] hash, long ultimoPonto, int pontos) {
+        public Estado { hash = hash.clone(); }
+        @Override public byte[] hash() { return hash.clone(); }
+    }
+
+    public static Estado verificar(Path ficheiro, PublicKey chaveRelay)
+            throws Exception {
+        long seguinte = 1;
+        byte[] hash = new byte[32];
+        long ultimoPonto = 0;
         int pontos = 0;
-
-        for (int i = 0; i < linhas.size(); i++) {
-            int numeroLinha = i + 1;
-            String linha = linhas.get(i);
-            String[] p = linha.split("\\|", -1);
-
-            try {
-                if (p[0].equals("E") && p.length == 6) {
-                    String linhaSemHash = linha.substring(
-                            0, linha.lastIndexOf('|'));
-
-                    hashAnterior = verificarEntrada(
-                            p, linhaSemHash, seqEsperado, hashAnterior);
-                    seqEsperado++;
-
-                } else if (p[0].equals("C") && p.length == 4) {
-                    verificarPonto(p, seqEsperado - 1, hashAnterior,
-                            chaveRelay);
-                    ultimoPontoValido = seqEsperado - 1;
-                    pontos++;
-
-                } else {
-                    throw new IllegalStateException("linha mal formada");
+        // Lemos linha a linha para não carregar o histórico inteiro em memória.
+        try (var leitor = Files.newBufferedReader(ficheiro, StandardCharsets.UTF_8)) {
+            String linha;
+            int numero = 0;
+            while ((linha = leitor.readLine()) != null) {
+                numero++;
+                String[] p = linha.split("\\|", -1);
+                try {
+                    if (p[0].equals("E") && p.length == 6) {
+                        hash = verificarEntrada(p, linha.substring(0,
+                                linha.lastIndexOf('|')), seguinte, hash);
+                        seguinte++;
+                    } else if (p[0].equals("C") && p.length == 4) {
+                        verificarPonto(p, seguinte - 1, hash, chaveRelay);
+                        ultimoPonto = seguinte - 1;
+                        pontos++;
+                    } else {
+                        throw new IllegalStateException("linha mal formada");
+                    }
+                } catch (Exception erro) {
+                    throw new IllegalStateException("linha " + numero + ": "
+                            + erro.getMessage(), erro);
                 }
-            } catch (Exception erro) {
-                System.out.println("REGISTO INVÁLIDO na linha "
-                        + numeroLinha + ": " + erro.getMessage());
-                System.out.println("  > " + linha);
-                System.exit(1);
             }
         }
-
-        long total = seqEsperado - 1;
-
-        System.out.println("Cadeia íntegra: " + total + " entradas, "
-                + pontos + (pontos == 1
-                        ? " ponto de controlo assinado válido."
-                        : " pontos de controlo assinados válidos."));
-
-        if (ultimoPontoValido < total) {
-            // Estas entradas podem ser truncadas sem deteção.
-            System.out.println("AVISO: as entradas " + (ultimoPontoValido + 1)
-                    + " a " + total + " ainda não estão cobertas por "
-                    + "um ponto de controlo assinado.");
-        }
-
-        System.out.println("Último ponto assinado: seq="
-                + ultimoPontoValido
-                + " (guarde este valor fora do relay para detetar "
-                + "truncagens futuras).");
+        return new Estado(seguinte - 1, hash, ultimoPonto, pontos);
     }
 
     /**
@@ -183,6 +183,21 @@ public final class VerificadorAuditoria {
             ca = (X509Certificate) fabrica.generateCertificate(entrada);
         }
 
+        relay.checkValidity();
+        ca.checkValidity();
+        boolean[] usos = relay.getKeyUsage();
+        if (relay.getBasicConstraints() != -1 || usos == null || !usos[0]
+                || relay.getExtendedKeyUsage() == null
+                || !relay.getExtendedKeyUsage().contains("1.3.6.1.5.5.7.3.1")) {
+            throw new IllegalArgumentException("É necessário o certificado do servidor relay.");
+        }
+        boolean localhost = relay.getSubjectAlternativeNames() != null
+                && relay.getSubjectAlternativeNames().stream().anyMatch(nome ->
+                        Integer.valueOf(2).equals(nome.get(0))
+                        && "localhost".equalsIgnoreCase(nome.get(1).toString()));
+        if (!localhost) {
+            throw new IllegalArgumentException("O certificado não identifica o relay localhost.");
+        }
         PKIXParameters parametros =
                 new PKIXParameters(Set.of(new TrustAnchor(ca, null)));
         parametros.setRevocationEnabled(false);

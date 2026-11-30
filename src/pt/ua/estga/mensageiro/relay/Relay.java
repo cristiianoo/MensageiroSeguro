@@ -98,7 +98,8 @@ public final class Relay {
                 new ArmazemMensagens(DADOS.resolve("caixas")));
         auditoria = new RegistoAuditoria(
                 DADOS.resolve("auditoria.log"),
-                identidadeRelay.chavePrivada());
+                identidadeRelay.chavePrivada(),
+                identidadeRelay.certificado().getPublicKey());
 
         auditoria.registar("ARRANQUE");
 
@@ -117,10 +118,10 @@ public final class Relay {
         // Ctrl+C: fecha a cadeia com um último ponto de controlo.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             relogio.shutdownNow();
-            auditoria.registar("PARAGEM");
             try {
+                auditoria.registar("PARAGEM");
                 auditoria.close();
-            } catch (IOException ignorado) {
+            } catch (Exception ignorado) {
                 // Estamos a terminar.
             }
         }));
@@ -182,6 +183,8 @@ public final class Relay {
 
             while (true) {
                 Protocolo.Mensagem pedido = Protocolo.receber(entrada);
+                // Sem auditoria, esta sessão deixa de aceitar operações.
+                auditoria.exigirOperacional();
 
                 switch (pedido.tipo()) {
                     case Protocolo.REGISTAR -> {

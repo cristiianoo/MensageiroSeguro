@@ -24,6 +24,7 @@ public final class ArmazemMensagens {
     private static final int MAX_POR_CAIXA = 200;
 
     private final Path raiz;
+    private final ConcurrentHashMap<String, Long> ultimos = new ConcurrentHashMap<>();
 
     // Um trinco por caixa: guardar e levantar não se cruzam.
     private final ConcurrentHashMap<String, Object> trincos =
@@ -45,9 +46,20 @@ public final class ArmazemMensagens {
                 throw new IOException("Caixa do destinatário cheia.");
             }
 
-            // O prefixo temporal mantém a ordem de chegada.
-            String nome = String.format("%019d-%s",
-                    System.currentTimeMillis(), UUID.randomUUID());
+            // Mensagens no mesmo milissegundo também mantêm a ordem.
+            long anterior = ultimos.getOrDefault(destinatario, 0L);
+            try (Stream<Path> ficheiros = Files.list(caixa)) {
+                for (Path f : ficheiros.filter(x -> x.toString().endsWith(".msg")).toList()) {
+                    anterior = Math.max(anterior,
+                            Long.parseLong(f.getFileName().toString().substring(0, 19)));
+                }
+            } catch (NumberFormatException erro) {
+                throw new IOException("Nome inválido na caixa do destinatário.", erro);
+            }
+            long ordem = Math.max(System.currentTimeMillis(), anterior + 1);
+            ultimos.put(destinatario, ordem);
+            String nome = String.format(java.util.Locale.ROOT, "%019d-%s",
+                    ordem, UUID.randomUUID());
 
             // Escrita atómica: nunca fica um ficheiro meio escrito.
             Path temporario = caixa.resolve(nome + ".tmp");
@@ -94,6 +106,9 @@ public final class ArmazemMensagens {
     }
 
     private Object trinco(String destinatario) {
+        if (destinatario == null || !destinatario.matches("[a-z0-9_-]{1,32}")) {
+            throw new IllegalArgumentException("Destinatário inválido.");
+        }
         return trincos.computeIfAbsent(destinatario, d -> new Object());
     }
 

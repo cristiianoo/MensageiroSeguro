@@ -1,0 +1,6 @@
+30/11/2026 — verificador invocado com certificado clientAuth de joao e log assinado por joao.
+Resultado esperado: recusa do certificado como identidade de relay.
+Resultado observado: código 1
+Exception in thread "main" java.lang.IllegalArgumentException: É necessário o certificado do servidor relay.
+	at pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria.validarCertificadoRelay(VerificadorAuditoria.java:191)
+	at pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria.main(VerificadorAuditoria.java:45)

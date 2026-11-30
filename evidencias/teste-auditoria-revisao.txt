@@ -1,0 +1,18 @@
+== Registo original ==
+Cadeia coerente: 43 entradas, 7 pontos de controlo válidos.
+Último ponto assinado: seq=43
+Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+-> OK (esperado 0)
+
+== Entrada alterada ==
+REGISTO INVÁLIDO: linha 2: hash não corresponde (entrada alterada)
+-> OK (esperado 1)
+
+== Entrada removida ==
+REGISTO INVÁLIDO: linha 2: esperada a entrada 2, encontrada a 3 (entrada removida ou reordenada)
+-> OK (esperado 1)
+
+== Entradas reordenadas ==
+REGISTO INVÁLIDO: linha 2: esperada a entrada 2, encontrada a 3 (entrada removida ou reordenada)
+-> OK (esperado 1)
+

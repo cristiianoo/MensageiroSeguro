@@ -6,7 +6,7 @@ Aplicação de mensagens em Java que permite trocar mensagens cifradas e assinad
 
 Desenvolvido por **João Pedro Soares de Oliveira** e **Cristiano Norberto Pereira Dias Miguel Saraiva**, na unidade curricular de Segurança Informática, lecionada por **Hélder Gomes**.
 
-O contexto atribuído ao grupo é uma organização humanitária com ligações intermitentes à rede: por isso o relay guarda as mensagens para destinatários desligados até estes as levantarem.
+O contexto atribuído ao Grupo 9 é uma organização humanitária com ligações intermitentes à rede. Serve apenas de enquadramento. O armazenamento de mensagens para destinatários desligados pertence ao núcleo comum do enunciado.
 
 ## Como funciona
 
@@ -81,6 +81,7 @@ bash scripts/gerar-certificados.sh
 bash scripts/compilar.sh
 bash scripts/testar-envelope.sh
 bash scripts/testar-certificados.sh
+bash scripts/testar-entrega2.sh
 ```
 
 O primeiro script pede uma palavra-passe e cria novas identidades locais. Nesta preparação de demonstração, todos os PKCS12 usam essa palavra-passe. O script não substitui uma pasta `certificados` existente.
@@ -168,6 +169,8 @@ java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
 
 > `Envelope encaminhado` confirma escrita na ligação do destinatário. Não constitui confirmação de aceitação ou leitura da mensagem.
 
+O guião completo dos testes, incluindo reinício, autorização e relays falsos, está em [docs/VERIFICACAO_ENTREGA2.txt](docs/VERIFICACAO_ENTREGA2.txt).
+
 ## Estrutura
 
 | Caminho | Conteúdo |
@@ -188,20 +191,28 @@ java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
 |---|---|
 | `testar-envelope.sh` | Recuperação; assinatura, cifra e metadados alterados; chave privada errada; corpo reassinado por terceiro; reencaminhamento para outro destinatário |
 | `testar-certificados.sh` | Rejeição de certificado de outro utilizador, do relay, da CA e adulterado |
+| `testar-entrega2.sh` | Armazenamento, limite de 200 mensagens, ordem após reabertura, falha de escrita, retoma da auditoria, adulteração e limitação da truncagem |
 | `testar-auditoria.sh` | Registo íntegro aceite; entradas alteradas, removidas e reordenadas rejeitadas |
 
-Demonstrados manualmente: rejeição de cliente sem certificado, de relay autoassinado e de servidor com certificado da CA emitido para cliente; armazenamento e levantamento depois de reiniciar o relay; um utilizador não levanta as mensagens de outro. Resultados em `evidencias/` e no relatório de ameaças.
+Repetidos em 30/11/2026 com JDK 21: rejeição de cliente sem certificado e de relays falsos, troca online, três mensagens após reinício e recusa de levantamento de caixa alheia. `TesteRede` e `TesteRelayFalso` permitem repetir estes ensaios numa preparação de teste. As evidências desta revisão têm sufixo `-revisao.txt`; as anteriores são preservadas. A interface Swing foi validada pelo João no macOS em 30/11/2026, com envio e receção nos dois sentidos.
 
 ## Limitações atuais
 
 - Sem controlo de repetição de envelopes, revogação ou renovação automática de certificados.
 - O levantamento apaga cada mensagem depois de a escrever na ligação, sem confirmação do cliente.
-- O administrador do relay pode truncar o registo de auditoria depois do último ponto de controlo, ou reescrevê-lo com a chave do relay; só um ponto de controlo guardado fora do relay o deteta.
+- O administrador pode apresentar um prefixo antigo válido ou reescrever a auditoria com a chave do relay. Para detetar recuo ou divergência face a um histórico já observado, o auditor precisa de conservar fora do relay a linha de controlo completa (sequência, hash e assinatura) e o certificado esperado. A comparação externa não é automatizada. Um ponto antigo não impede falsificar eventos futuros com a chave comprometida.
+- Uma falha na auditoria recusa operações seguintes, mas não desfaz uma operação já executada antes dessa falha. Um histórico com final incompleto ou ainda sem ponto assinado impede a retoma e exige análise manual, preservando o original.
 - O registo de auditoria guarda o par remetente/destinatário de cada envio.
 - Sem sigilo futuro do envelope RSA.
 - O relay observa metadados e pode atrasar, descartar ou repetir envelopes.
 - Limites por trama e por caixa (200 mensagens), mas sem proteção completa contra negação de serviço.
 - Cliente de demonstração limitado às identidades `joao` e `cristiano`, em `localhost`.
+
+## Documentos incluídos
+
+- `docs/Arquitetura_G09_Entrega2.docx` e `docs/Ameacas_G09_Entrega2.docx`: versões revistas para 30/11/2026, com 14 ameaças.
+- `docs/Arquitetura_G09_Entrega1.docx` e `docs/Ameacas_G09_Entrega1.docx`: versões anteriores preservadas.
+- `docs/VERIFICACAO_ENTREGA2.txt`: preparação, testes e resultados esperados.
 
 ## Entregas
 

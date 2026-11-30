@@ -1,0 +1,43 @@
+Revisão executada em 30/11/2026 com Java 21, identidades temporárias.
+
+Palavra-passe da preparação de teste: 
+OK — TLS 1.3 estabelecido
+OK — mensagem online verificada pelo destinatário
+OK — mensagem offline 1 guardada
+OK — mensagem offline 2 guardada
+OK — mensagem offline 3 guardada
+OK — João não levanta mensagens do Cristiano
+OK — levantamento sem registo recusado
+OK — sessão de teste registada
+OK — pedido explícito da caixa alheia recusado
+OK — cliente sem certificado não consegue registar-se
+PARA O RELAY com Ctrl+C, volta a arrancá-lo e executa TesteRede levantar.
+
+Palavra-passe da identidade do relay: 
+Palavra-passe do ficheiro de confiança: 
+Utilizadores conhecidos: 2
+Relay à escuta na porta 8443, apenas neste computador.
+Ligação TLS autenticada: joao
+Ligação TLS autenticada: cristiano
+Registo confirmado: joao
+Registo confirmado: cristiano
+Ligação TLS autenticada: joao
+Registo confirmado: joao
+Ligação TLS autenticada: joao
+Registo confirmado: joao
+Ligação rejeitada ou interrompida: SSLHandshakeException — (certificate_required) Empty client certificate chain
+
+Palavra-passe da preparação de teste: 
+OK — três mensagens persistiram ao reinício do relay
+OK — mensagem 1 verificada e na ordem certa
+OK — mensagem 2 verificada e na ordem certa
+OK — mensagem 3 verificada e na ordem certa
+OK — caixa esvaziada após levantamento
+OK — diretório de certificados persiste ao reinício
+
+Palavra-passe da identidade do relay: 
+Palavra-passe do ficheiro de confiança: 
+Utilizadores conhecidos: 2
+Relay à escuta na porta 8443, apenas neste computador.
+Ligação TLS autenticada: cristiano
+Registo confirmado: cristiano

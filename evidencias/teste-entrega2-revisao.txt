@@ -1,0 +1,22 @@
+OK — limite de 200 mensagens
+OK — nome de caixa inválido recusado
+OK — outra caixa não recebe mensagens do Cristiano
+OK — falha na escrita interrompe levantamento
+OK — persistência e preservação após falha de escrita
+OK — 200 mensagens mantêm ordem após reabrir armazém
+OK — segundo levantamento vazio
+OK — pontos automáticos aos 10 eventos e no fecho
+OK — retoma válida preserva sequência e assinaturas
+OK — chave pública diferente rejeitada
+OK — verificador recusa alterado
+OK — retoma recusa alterado
+OK — verificador recusa removido
+OK — retoma recusa removido
+OK — verificador recusa reordenado
+OK — retoma recusa reordenado
+OK — cadeia recalculada sem chave do relay rejeitada
+OK — retoma não autentica retroativamente um final sem assinatura
+OK — retoma sem terminador de linha recusada
+OK — falha de escrita propagada
+OK — operações seguintes recusadas após falha de auditoria
+OK — limitação: prefixo assinado exige âncora externa

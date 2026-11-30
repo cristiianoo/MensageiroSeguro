@@ -1,0 +1,14 @@
+VALIDAÇÃO LOCAL — 30/11/2026
+Executada por João Oliveira no macOS.
+Resumo dos resultados apresentados no Terminal e confirmados no chat;
+não constitui uma transcrição integral.
+
+PASSOU: compilação, TesteEnvelope, TesteCertificados e 22 casos de TesteEntrega2.
+PASSOU: troca online e armazenamento offline após reinício.
+PASSOU: autorização de levantamento e segundo levantamento vazio.
+PASSOU: auditoria original aceite; alteração, remoção e reordenação recusadas.
+PASSOU: relays falsos e cliente sem certificado recusados.
+PASSOU: TesteRede guardar e levantar; três mensagens na ordem certa.
+PASSOU: persistência do diretório de certificados.
+CONFIRMADO PELO JOÃO: interface Swing com envio e receção nos dois sentidos.
+Mantêm-se as limitações identificadas nos relatórios.

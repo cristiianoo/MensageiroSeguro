@@ -1,0 +1,4 @@
+Revisão em 30/11/2026; Java 21; identidades temporárias.
+Palavra-passe da preparação de teste: 
+OK — relay falso rejeitado: certificado autoassinado fora da CA
+OK — relay falso rejeitado: certificado da CA emitido apenas para cliente

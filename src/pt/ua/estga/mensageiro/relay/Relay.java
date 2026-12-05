@@ -17,15 +17,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
 import javax.naming.ldap.LdapName;
 import javax.naming.ldap.Rdn;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 
+import pt.ua.estga.mensageiro.protocolo.LimiteLigacoes;
 import pt.ua.estga.mensageiro.protocolo.Protocolo;
 import pt.ua.estga.mensageiro.seguranca.ArmazemChaves;
 import pt.ua.estga.mensageiro.seguranca.Caminhos;
@@ -43,6 +44,15 @@ public final class Relay {
 
     private static final ConcurrentHashMap<String, X509Certificate>
             utilizadores = new ConcurrentHashMap<>();
+
+    // Ligações abertas: no total e por endereço de origem.
+    private static final LimiteLigacoes LIMITE = new LimiteLigacoes(256, 64);
+
+    // Ligações recusadas antes de haver identidade. São contadas e
+    // registadas uma vez por intervalo: uma linha por tentativa deixava
+    // quem nem tem certificado encher o registo de auditoria.
+    private static final AtomicLong FALHAS_TLS = new AtomicLong();
+    private static final AtomicLong FALHAS_LIMITE = new AtomicLong();
 
     private static SessoesRelay sessoes;
     private static RegistoAuditoria auditoria;
@@ -115,6 +125,7 @@ public final class Relay {
 
             relogio.scheduleAtFixedRate(() -> {
                 try {
+                    registarFalhasAgregadas();
                     auditoria.pontoDeControlo();
                 } catch (Exception erro) {
                     System.err.println("Ponto de controlo falhou: "
@@ -129,6 +140,7 @@ public final class Relay {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 relogio.shutdownNow();
                 try {
+                    registarFalhasAgregadas();
                     auditoria.registar("PARAGEM");
                     auditoria.close();
                 } catch (Exception ignorado) {
@@ -141,7 +153,21 @@ public final class Relay {
 
             while (true) {
                 SSLSocket cliente = (SSLSocket) servidor.accept();
-                tarefas.submit(() -> atender(cliente));
+                InetAddress origem = cliente.getInetAddress();
+
+                if (!LIMITE.entrar(origem)) {
+                    FALHAS_LIMITE.incrementAndGet();
+                    fecharJa(cliente);
+                    continue;
+                }
+
+                tarefas.submit(() -> {
+                    try {
+                        atender(cliente);
+                    } finally {
+                        LIMITE.sair(origem);
+                    }
+                });
             }
         }
     }
@@ -158,9 +184,10 @@ public final class Relay {
 
             try {
                 cliente.startHandshake();
-            } catch (SSLHandshakeException falhaTLS) {
-                // Sem identidade autenticada: não há nome a registar.
-                auditoria.registar("FALHA", "tls");
+            } catch (IOException falhaTLS) {
+                // Sem identidade autenticada: só se conta (inclui quem
+                // abre a ligação e não completa o handshake em 10 s).
+                FALHAS_TLS.incrementAndGet();
                 throw falhaTLS;
             }
 
@@ -336,6 +363,28 @@ public final class Relay {
             if (ligacao != null) {
                 sessoes.remover(identidadeSessao, ligacao);
             }
+        }
+    }
+
+    /** Uma linha por tipo e por intervalo, só se houve falhas. */
+    private static void registarFalhasAgregadas() {
+        long tls = FALHAS_TLS.getAndSet(0);
+        if (tls > 0) {
+            auditoria.registar("FALHA", "tls", Long.toString(tls));
+        }
+        long limite = FALHAS_LIMITE.getAndSet(0);
+        if (limite > 0) {
+            auditoria.registar("FALHA", "limite", Long.toString(limite));
+        }
+    }
+
+    /** Recusa imediata: sem handshake e sem esperar por dados pendentes. */
+    private static void fecharJa(SSLSocket socket) {
+        try {
+            socket.setSoLinger(true, 0);
+            socket.close();
+        } catch (IOException ignorado) {
+            // Já estava fechada.
         }
     }
 

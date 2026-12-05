@@ -22,14 +22,21 @@ public final class Caminhos {
     public static final Path AUTORIDADE_PUBLICO =
             RAIZ.resolve("publicos/autoridade.crt");
 
-    /** Só a Autoridade lê estes ficheiros. */
-    public static final Path CA = RAIZ.resolve("ca/ca-grupo09.p12");
-    public static final Path CA_SEGREDO = RAIZ.resolve("ca/ca.segredo");
+    /**
+     * Só a Autoridade lê estes ficheiros. Por omissão ficam na pasta comum;
+     * com MENSAGEIRO_AUTORIDADE apontam para uma pasta de outro utilizador
+     * do sistema, que o relay não consegue ler (scripts/separar-autoridade.sh).
+     */
+    public static final Path RAIZ_AUTORIDADE = Path.of(
+            System.getenv().getOrDefault("MENSAGEIRO_AUTORIDADE", "certificados"));
+    public static final Path CA = RAIZ_AUTORIDADE.resolve("ca/ca-grupo09.p12");
+    public static final Path CA_SEGREDO = RAIZ_AUTORIDADE.resolve("ca/ca.segredo");
     public static final Path AUTORIDADE =
-            RAIZ.resolve("autoridade/autoridade.p12");
+            RAIZ_AUTORIDADE.resolve("autoridade/autoridade.p12");
     public static final Path AUTORIDADE_SEGREDO =
-            RAIZ.resolve("autoridade/autoridade.segredo");
-    public static final Path EMITIDOS = RAIZ.resolve("autoridade/emitidos");
+            RAIZ_AUTORIDADE.resolve("autoridade/autoridade.segredo");
+    public static final Path EMITIDOS =
+            RAIZ_AUTORIDADE.resolve("autoridade/emitidos");
 
     /** Só o relay lê estes ficheiros. */
     public static final Path RELAY = RAIZ.resolve("relay/relay.p12");

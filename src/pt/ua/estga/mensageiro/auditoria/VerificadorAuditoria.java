@@ -6,6 +6,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
@@ -28,6 +29,11 @@ import java.util.Set;
  *
  * Utilização:
  *   VerificadorAuditoria <auditoria.log> <relay.crt> <ca.crt>
+ *       [--ancora FICHEIRO] [--guardar-ancora FICHEIRO]
+ *
+ * A âncora é a última linha C que o auditor viu numa verificação anterior,
+ * guardada fora do relay. Com ela, cortar o registo ou reescrevê-lo com a
+ * chave do relay deixa de passar despercebido.
  *
  * Código 0: cadeia coerente e pontos presentes válidos; ver os avisos de
  * entradas não autenticadas. Código 1: erro; código 2: utilização incorreta.
@@ -40,17 +46,40 @@ public final class VerificadorAuditoria {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 3) {
+        Path ancora = null;
+        Path guardar = null;
+        List<String> posicionais = new ArrayList<>();
+
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].equals("--ancora") && i + 1 < args.length) {
+                ancora = Path.of(args[++i]);
+            } else if (args[i].equals("--guardar-ancora") && i + 1 < args.length) {
+                guardar = Path.of(args[++i]);
+            } else {
+                posicionais.add(args[i]);
+            }
+        }
+
+        if (posicionais.size() != 3) {
             System.err.println("Utilização: VerificadorAuditoria "
-                    + "<auditoria.log> <relay.crt> <ca.crt>");
+                    + "<auditoria.log> <relay.crt> <ca.crt> "
+                    + "[--ancora FICHEIRO] [--guardar-ancora FICHEIRO]");
             System.exit(2);
         }
 
         Estado estado;
         try {
             PublicKey chaveRelay = validarCertificadoRelay(
-                    Path.of(args[1]), Path.of(args[2]));
-            estado = verificar(Path.of(args[0]), chaveRelay);
+                    Path.of(posicionais.get(1)), Path.of(posicionais.get(2)));
+            Ancora esperada = ancora == null ? null : lerAncora(ancora, chaveRelay);
+            try (InputStream entrada =
+                    Files.newInputStream(Path.of(posicionais.get(0)))) {
+                estado = verificar(entrada, chaveRelay, esperada);
+            }
+            if (esperada != null) {
+                System.out.println("Âncora confirmada: a entrada " + esperada.seq()
+                        + " e tudo o que vem antes estão iguais ao que foi visto.");
+            }
         } catch (Exception erro) {
             System.err.println("REGISTO OU CERTIFICADO INVÁLIDO: " + erro.getMessage());
             System.exit(1);
@@ -65,13 +94,56 @@ public final class VerificadorAuditoria {
             System.out.println("AVISO: " + retoma);
         }
         System.out.println("Último ponto assinado: seq=" + estado.ultimoPonto());
-        System.out.println("Guarde fora do relay a linha C completa e o certificado "
-                + "esperado do relay, para comparar verificações futuras.");
+
+        if (guardar == null) {
+            System.out.println("Sem âncora guardada, um corte num ponto assinado ou "
+                    + "uma reescrita com a chave do relay não são detetáveis. "
+                    + "Use --guardar-ancora FICHEIRO, fora do relay.");
+        } else if (estado.ultimaLinhaC() == null) {
+            System.out.println("AVISO: ainda não há ponto assinado: âncora não guardada.");
+        } else {
+            Path temporario = guardar.resolveSibling(guardar.getFileName() + ".tmp");
+            Files.writeString(temporario, estado.ultimaLinhaC() + "\n",
+                    StandardCharsets.UTF_8);
+            Files.move(temporario, guardar, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+            System.out.println("Âncora guardada em " + guardar + ": seq="
+                    + estado.ultimoPonto() + ". Use-a com --ancora na próxima "
+                    + "verificação.");
+        }
+    }
+
+    /** Ponto de controlo guardado pelo auditor numa verificação anterior. */
+    public record Ancora(long seq, byte[] hash) {
+        public Ancora { hash = hash.clone(); }
+        @Override public byte[] hash() { return hash.clone(); }
+    }
+
+    /**
+     * Lê uma linha C guardada e confirma que foi assinada por este relay:
+     * uma âncora inventada não pode servir para aprovar um registo falso.
+     */
+    public static Ancora lerAncora(Path ficheiro, PublicKey chaveRelay)
+            throws Exception {
+        String linha = Files.readString(ficheiro, StandardCharsets.UTF_8).strip();
+        String[] p = linha.split("\\|", -1);
+        if (p.length != 4 || !p[0].equals("C") || !p[1].matches("[1-9][0-9]{0,18}")
+                || !p[2].matches("[0-9a-f]{64}")) {
+            throw new IllegalStateException("âncora mal formada");
+        }
+        Signature assinatura = Signature.getInstance("SHA256withRSA");
+        assinatura.initVerify(chaveRelay);
+        assinatura.update(("C|" + p[1] + "|" + p[2]).getBytes(StandardCharsets.UTF_8));
+        if (!assinatura.verify(Base64.getDecoder().decode(p[3]))) {
+            throw new IllegalStateException(
+                    "a âncora não foi assinada por este relay");
+        }
+        return new Ancora(Long.parseLong(p[1]), HEX.parseHex(p[2]));
     }
 
     /** Estado validado, também usado pelo relay antes de retomar o ficheiro. */
     public record Estado(long sequencia, byte[] hash, long ultimoPonto, int pontos,
-            List<String> retomas) {
+            List<String> retomas, String ultimaLinhaC) {
         public Estado { hash = hash.clone(); retomas = List.copyOf(retomas); }
         @Override public byte[] hash() { return hash.clone(); }
     }
@@ -86,7 +158,18 @@ public final class VerificadorAuditoria {
     /** Recebe os bytes do registo; não fecha a origem. */
     public static Estado verificar(InputStream origem, PublicKey chaveRelay)
             throws Exception {
+        return verificar(origem, chaveRelay, null);
+    }
+
+    /**
+     * Com âncora: a entrada da âncora tem de existir e ter o mesmo hash.
+     * Como cada hash depende de todos os anteriores, isto confirma também
+     * que nada antes dela mudou.
+     */
+    public static Estado verificar(InputStream origem, PublicKey chaveRelay,
+            Ancora ancora) throws Exception {
         long seguinte = 1;
+        String ultimaLinhaC = null;
         byte[] hash = new byte[32];
         long ultimoPonto = 0;
         int pontos = 0;
@@ -104,6 +187,12 @@ public final class VerificadorAuditoria {
                 if (p[0].equals("E") && p.length == 6) {
                     hash = verificarEntrada(p, linha.substring(0,
                             linha.lastIndexOf('|')), seguinte, hash);
+                    if (ancora != null && seguinte == ancora.seq()
+                            && !MessageDigest.isEqual(hash, ancora.hash())) {
+                        throw new IllegalStateException("o histórico diverge da "
+                                + "âncora guardada na entrada " + ancora.seq()
+                                + " (reescrito ou cortado e continuado)");
+                    }
                     if (p[3].equals("RETOMA")) {
                         retomas.add(verificarRetoma(
                                 p[4], seguinte - 1, ultimoPonto));
@@ -113,6 +202,7 @@ public final class VerificadorAuditoria {
                     verificarPonto(p, seguinte - 1, hash, chaveRelay);
                     ultimoPonto = seguinte - 1;
                     pontos++;
+                    ultimaLinhaC = linha;
                 } else {
                     throw new IllegalStateException("linha mal formada");
                 }
@@ -121,7 +211,13 @@ public final class VerificadorAuditoria {
                         + erro.getMessage(), erro);
             }
         }
-        return new Estado(seguinte - 1, hash, ultimoPonto, pontos, retomas);
+        if (ancora != null && seguinte - 1 < ancora.seq()) {
+            throw new IllegalStateException("registo truncado: a âncora guardada "
+                    + "é da entrada " + ancora.seq() + ", mas o registo só tem "
+                    + (seguinte - 1));
+        }
+        return new Estado(seguinte - 1, hash, ultimoPonto, pontos, retomas,
+                ultimaLinhaC);
     }
 
     /**

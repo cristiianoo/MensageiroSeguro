@@ -51,6 +51,25 @@ public final class ConfiguracaoTLS {
     }
 
     /**
+     * Servidor que não pede certificado ao cliente (a Autoridade): só
+     * precisa da sua identidade, sem âncora de confiança.
+     */
+    public static SSLContext criarContextoServidor(
+            Path ficheiroIdentidade,
+            char[] palavraPasseIdentidade)
+            throws GeneralSecurityException, IOException {
+
+        KeyManagerFactory gestoresChaves = KeyManagerFactory.getInstance(
+                KeyManagerFactory.getDefaultAlgorithm());
+        gestoresChaves.init(carregar(ficheiroIdentidade, palavraPasseIdentidade),
+                palavraPasseIdentidade);
+
+        SSLContext contexto = SSLContext.getInstance("TLSv1.3");
+        contexto.init(gestoresChaves.getKeyManagers(), null, null);
+        return contexto;
+    }
+
+    /**
      * Contexto sem identidade própria: só para quem ainda não tem conta
      * e vai pedir o primeiro certificado à Autoridade.
      */

@@ -1,6 +1,7 @@
 # bash scripts/testar-tudo.sh — 2026-12-05
 # openjdk version "25.0.5" 2026-10-20
 # Pasta temporária, CA nova. Executado com apoio de IA (Claude Code). Não corrido em JDK 21 nem macOS.
+# A separação real da Autoridade (sudo) não foi executada: o passo 'pasta separada' simula-a com permissões.
 Compilação concluída.
 
 == Envelope ==
@@ -100,6 +101,20 @@ OK — linha interrompida não estraga as outras.
 OK — interrupção a meio não perde o registo.
 OK — registo continua depois da recuperação.
 OK — registo danificado é recusado, não ignorado.
+OK — registo intacto aceite com a âncora.
+OK — registo que continuou depois da âncora aceite.
+OK — sem âncora, o corte num ponto assinado passa (limitação).
+OK — com âncora, o corte é detetado (registo truncado: a âncora guardada é da entrada 20, mas o registo só tem 10).
+OK — corte seguido de entradas novas é detetado (linha 21: o histórico diverge da âncora guardada na entrada 20 (reescrito ou cortado e continuado)).
+OK — sem âncora, a reescrita com a chave do relay passa (limitação).
+OK — com âncora, a reescrita com a chave do relay é detetada (linha 21: o histórico diverge da âncora guardada na entrada 20 (reescrito ou cortado e continuado)).
+OK — âncora alterada recusada (a âncora não foi assinada por este relay).
+OK — âncora de outro relay recusada (a âncora não foi assinada por este relay).
+OK — três ligações da mesma origem aceites.
+OK — a quarta da mesma origem é recusada.
+OK — outra origem continua a entrar.
+OK — limite total aplicado.
+OK — ao sair uma, volta a haver lugar.
 -> PASSOU
 
 == Permissões dos segredos ==
@@ -169,10 +184,19 @@ OK — envelope repetido recusado depois de reiniciar o cliente.
 OK — mensagem que não foi possível mostrar é adiada.
 OK — mensagem adiada continua no relay.
 OK — mensagem adiada é entregue no levantamento seguinte.
-OK — 200 envios a um destinatário que não lê: o mais lento demorou 176 ms.
+OK — 200 envios a um destinatário que não lê: o mais lento demorou 179 ms.
 OK — caixa cheia recusada sem perder a sessão.
 OK — as 200 mensagens chegam todas, uma vez e por ordem.
 OK — nenhuma mensagem em duplicado.
+OK — 100 ligações sem certificado recusadas e o registo cresceu 0 linhas.
+OK — a ligação 65 da mesma origem é fechada logo.
+OK — fechadas as paradas, os clientes voltam a entrar.
+-> PASSOU
+
+== Falhas sem certificado agregadas na auditoria ==
+FALHA|tls,1
+FALHA|tls,164
+FALHA|limite,1
 -> PASSOU
 
 == Segundo relay recusado ==
@@ -180,10 +204,10 @@ O relay não pode continuar: a porta 8443 já está em uso. Há outro relay a co
 -> PASSOU
 
 == kill -9 e retoma assinalada ==
-Cadeia coerente: 451 entradas, 47 pontos de controlo válidos.
-AVISO: retoma após paragem abrupta (entrada 449): as entradas 442 a 448 não estavam autenticadas nessa altura.
-Último ponto assinado: seq=451
-Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+Cadeia coerente: 459 entradas, 48 pontos de controlo válidos.
+AVISO: retoma após paragem abrupta (entrada 457): as entradas 452 a 456 não estavam autenticadas nessa altura.
+Último ponto assinado: seq=459
+Sem âncora guardada, um corte num ponto assinado ou uma reescrita com a chave do relay não são detetáveis. Use --guardar-ancora FICHEIRO, fora do relay.
 -> PASSOU
 
 == Relays falsos ==
@@ -196,10 +220,10 @@ OK — relay falso rejeitado: certificado da Autoridade.
 
 == Auditoria ==
 == Registo original ==
-Cadeia coerente: 451 entradas, 47 pontos de controlo válidos.
-AVISO: retoma após paragem abrupta (entrada 449): as entradas 442 a 448 não estavam autenticadas nessa altura.
-Último ponto assinado: seq=451
-Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+Cadeia coerente: 459 entradas, 48 pontos de controlo válidos.
+AVISO: retoma após paragem abrupta (entrada 457): as entradas 452 a 456 não estavam autenticadas nessa altura.
+Último ponto assinado: seq=459
+Sem âncora guardada, um corte num ponto assinado ou uma reescrita com a chave do relay não são detetáveis. Use --guardar-ancora FICHEIRO, fora do relay.
 -> OK (esperado 0)
 
 == Entrada alterada ==
@@ -216,11 +240,24 @@ REGISTO OU CERTIFICADO INVÁLIDO: linha 2: esperada a entrada 2, encontrada a 3 
 
 -> PASSOU
 
+== Âncora externa: guardar, confirmar e detetar corte ==
+Cadeia coerente: 459 entradas, 48 pontos de controlo válidos.
+AVISO: retoma após paragem abrupta (entrada 457): as entradas 452 a 456 não estavam autenticadas nessa altura.
+Último ponto assinado: seq=459
+Âncora guardada em ancora.txt: seq=459. Use-a com --ancora na próxima verificação.
+Âncora confirmada: a entrada 459 e tudo o que vem antes estão iguais ao que foi visto.
+Cadeia coerente: 459 entradas, 48 pontos de controlo válidos.
+AVISO: retoma após paragem abrupta (entrada 457): as entradas 452 a 456 não estavam autenticadas nessa altura.
+Último ponto assinado: seq=459
+Sem âncora guardada, um corte num ponto assinado ou uma reescrita com a chave do relay não são detetáveis. Use --guardar-ancora FICHEIRO, fora do relay.
+REGISTO OU CERTIFICADO INVÁLIDO: registo truncado: a âncora guardada é da entrada 459, mas o registo só tem 10
+-> PASSOU
+
 == Verificador aceita o certificado do relay ==
 Cadeia coerente: 0 entradas, 0 pontos de controlo válidos.
 AVISO: o final sem ponto assinado não está autenticado.
 Último ponto assinado: seq=0
-Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+Sem âncora guardada, um corte num ponto assinado ou uma reescrita com a chave do relay não são detetáveis. Use --guardar-ancora FICHEIRO, fora do relay.
 -> PASSOU
 
 == Verificador recusa certificado de cliente ==
@@ -233,6 +270,26 @@ REGISTO OU CERTIFICADO INVÁLIDO: O certificado não é o do relay.
 
 == Verificador recusa certificado da CA ==
 REGISTO OU CERTIFICADO INVÁLIDO: É necessário o certificado do servidor relay.
+-> PASSOU
+
+== Autoridade numa pasta separada; relay sem acesso a ela ==
+OK — TLS 1.3 estabelecido
+OK — mensagem online verificada pelo destinatário
+OK — mensagem offline 1 guardada
+OK — mensagem offline 2 guardada
+OK — mensagem offline 3 guardada
+OK — João não levanta mensagens do Cristiano
+OK — levantamento sem registo recusado
+OK — sessão de teste registada
+OK — pedido explícito da caixa alheia recusado
+OK — cliente sem certificado recusado pelo TLS
+Reinicia o relay e executa TesteRede levantar.
+OK — três mensagens persistiram ao reinício do relay
+OK — mensagem 1 verificada e na ordem certa
+OK — mensagem 2 verificada e na ordem certa
+OK — mensagem 3 verificada e na ordem certa
+OK — caixa esvaziada após levantamento
+OK — diretório de certificados persiste ao reinício
 -> PASSOU
 
 TODOS OS TESTES PASSARAM.

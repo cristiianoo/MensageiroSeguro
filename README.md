@@ -75,6 +75,23 @@ bash scripts/arrancar-servidores.sh
 
 Arranca a **Autoridade** (em fundo) e o **relay**. No primeiro arranque, a Autoridade cria a CA do grupo e as identidades dos dois servidores; os segredos ficam em ficheiros só legíveis pelo dono (permissões 600, fora do git). Não é pedida nenhuma palavra-passe. `Ctrl+C` para os dois; o relay escreve um último ponto de controlo na auditoria.
 
+#### Separar a CA do relay (recomendado para a demonstração)
+
+Por omissão, a Autoridade e o relay correm com o teu utilizador do sistema, e um relay comprometido conseguiria ler a chave da CA. Para o impedir, depois do primeiro arranque e com os servidores parados:
+
+```bash
+bash scripts/separar-autoridade.sh
+```
+
+Cria o utilizador de sistema `mensageiro-ca`, move a CA para `/var/lib/mensageiro-autoridade` (só legível por ele) e confirma que o teu utilizador já não a consegue ler. Pede a palavra-passe de `sudo`. A partir daí a Autoridade corre noutro terminal:
+
+```bash
+bash scripts/arrancar-autoridade.sh     # terminal 1: Autoridade, como mensageiro-ca
+bash scripts/arrancar-servidores.sh     # terminal 2: só o relay
+```
+
+O `sudo` fica limitado ao terminal da Autoridade: o relay, noutro terminal, não o herda.
+
 ### 3. Criar conta e entrar
 
 Numa janela:
@@ -129,12 +146,15 @@ Se o destinatário estiver desligado, o relay responde `Destinatário desligado:
 bash scripts/testar-auditoria.sh
 ```
 
-Verifica o registo real e três cópias adulteradas (entrada alterada, removida e reordenada). O verificador pode ser usado diretamente:
+Verifica o registo real e três cópias adulteradas (entrada alterada, removida e reordenada). O verificador pode ser usado diretamente; o auditor guarda uma **âncora** (a última linha `C` vista) fora do relay e usa-a na verificação seguinte:
 
 ```bash
-java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
-  dados-relay/auditoria.log certificados/publicos/relay.crt certificados/publicos/ca-grupo09.crt
+V="java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria dados-relay/auditoria.log certificados/publicos/relay.crt certificados/publicos/ca-grupo09.crt"
+$V --guardar-ancora ~/ancora-auditoria.txt        # primeira vez
+$V --ancora ~/ancora-auditoria.txt --guardar-ancora ~/ancora-auditoria.txt   # seguintes
 ```
+
+Sem âncora, um registo cortado exatamente num ponto assinado, ou reescrito com a chave do relay, parece íntegro. Com âncora, o verificador termina com erro: «registo truncado» ou «o histórico diverge da âncora». A âncora tem de estar onde o administrador do relay não chegue.
 
 > `Envelope encaminhado` confirma escrita na ligação do destinatário. Não constitui confirmação de aceitação ou leitura da mensagem.
 
@@ -161,7 +181,7 @@ java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
 bash scripts/testar-tudo.sh
 ```
 
-Compila e corre todos os testes numa pasta temporária, com uma CA nova, sem tocar nos dados do projeto. As portas 8443 e 8444 têm de estar livres. Demora cerca de um minuto e meio e termina com código diferente de zero se algum falhar.
+Compila e corre todos os testes numa pasta temporária, com uma CA nova, sem tocar nos dados do projeto. As portas 8443 e 8444 têm de estar livres. Demora cerca de dois minutos e termina com código diferente de zero se algum falhar.
 
 | Teste | O que verifica |
 |---|---|
@@ -169,10 +189,10 @@ Compila e corre todos os testes numa pasta temporária, com uma CA nova, sem toc
 | `testar-certificados.sh` | Certificado de outro utilizador, do relay, da CA, de outra CA e adulterado; papéis trocados |
 | `testar-contas.sh` | Prova de posse, nomes e tamanho da chave |
 | `testar-armazem.sh` | Armazém, limite de 200 mensagens, ordem, retoma da auditoria e limitação da truncagem |
-| `testar-robustez.sh` | Confirmação e reentrega, destinatário parado, repetições, retoma, segundo relay |
+| `testar-robustez.sh` | Confirmação e reentrega, destinatário parado, repetições, retoma, segundo relay, âncora externa, limite de ligações |
 | `TesteContasRede` | Nome ocupado, resposta perdida, pedidos simultâneos, nomes com caminhos |
 | `TesteRede` | Envio online, mensagens guardadas, reinício, caixa alheia, cliente sem certificado |
-| `TesteRobustezRede` | Ligação perdida, envelope repetido, mensagem adiada, destinatário que não lê |
+| `TesteRobustezRede` | Ligação perdida, envelope repetido, mensagem adiada, destinatário que não lê, ligações sem certificado, limite por origem |
 | `TesteRelayFalso` | Outra CA, autoassinado, certificado de cliente e da Autoridade |
 | `testar-auditoria.sh` | Registo íntegro aceite; entradas alteradas, removidas e reordenadas rejeitadas |
 
@@ -186,22 +206,22 @@ Os testes por rede criam as contas `teste-joao` e `teste-cristiano`; correr só 
 - Se a resposta ao remetente se perder, o envelope pode ter ficado guardado; enviar de novo cria uma mensagem diferente.
 - Uma mensagem cujo remetente não possa ser validado fica guardada e ocupa lugar na caixa.
 - A confirmação de receção é dada pelo destinatário ao relay; o remetente não recebe prova de receção.
-- O administrador pode apresentar um prefixo antigo válido ou reescrever a auditoria com a chave do relay. Para detetar recuo ou divergência face a um histórico já observado, o auditor precisa de conservar fora do relay a linha de controlo completa (sequência, hash e assinatura) e o certificado esperado. A comparação externa não é automatizada. Um ponto antigo não impede falsificar eventos futuros com a chave comprometida.
+- Sem âncora guardada pelo auditor, o administrador pode cortar a auditoria num ponto assinado ou reescrevê-la com a chave do relay. A âncora só protege o que estava antes dela: com a chave do relay, eventos posteriores podem ser falsificados.
 - Uma falha na auditoria recusa operações seguintes, mas não desfaz uma operação já executada antes dessa falha. Depois de uma paragem abrupta, o relay continua com uma entrada `RETOMA`, que indica as entradas que não estavam autenticadas; uma linha interrompida é preservada em `auditoria.log.fragmento-<sha256>`. Uma cadeia inválida continua a impedir o arranque. Um administrador que corte o ficheiro exatamente num ponto assinado não deixa rasto de `RETOMA`.
 - O registo de auditoria guarda o par remetente/destinatário de cada envio.
 - Sem sigilo futuro do envelope RSA.
 - O relay observa metadados e pode atrasar, descartar ou repetir envelopes.
-- Limites por trama e por caixa (200 mensagens), mas sem proteção completa contra negação de serviço.
+- Limites por trama, por caixa (200 mensagens) e de ligações (256 no relay, 64 por origem; 64 e 32 na Autoridade), mas sem proteção completa contra negação de serviço. Em localhost todos os clientes têm a mesma origem. As ligações sem certificado são registadas como contagem por minuto (`FALHA|tls,N`); um `kill -9` perde a contagem desse minuto.
 - A criação de conta não confirma a identidade de quem a pede: cada nome fica para quem o pedir primeiro.
 - Quem esquecer a palavra-passe perde a conta, e o nome continua ocupado.
-- Os segredos dos servidores estão em ficheiros só legíveis pelo dono. **Nesta demonstração a Autoridade e o relay correm com o mesmo utilizador do sistema: um relay comprometido conseguiria ler a chave da CA.** A separação só protege com utilizadores ou máquinas diferentes.
+- Os segredos dos servidores estão em ficheiros só legíveis pelo dono. **Sem `separar-autoridade.sh`, a Autoridade e o relay correm com o mesmo utilizador do sistema e um relay comprometido conseguiria ler a chave da CA.** Mesmo separados, quem tenha `root` lê tudo, e a chave do relay continua no disco do relay.
 - Apagar a pasta `certificados/` cria uma CA nova: `dados-relay/` e as contas anteriores deixam de servir.
 - O histórico das conversas não é guardado entre sessões: uma mensagem já confirmada perde-se quando o cliente fecha (a janela avisa se houver mensagens por ler). Demonstração em `localhost`.
 
 ## Documentos incluídos
 
 - `docs/Arquitetura_G09_Final.docx` e `docs/Ameacas_G09_Final.docx`: versão final, com 22 ameaças.
-- `docs/Arquitetura_G09_Entrega2.docx`, `docs/Ameacas_G09_Entrega2.docx` e `docs/VERIFICACAO_ENTREGA2.txt`: entrega 2, preservados (descrevem a versão sem contas).
+- `docs/Arquitetura_G09_Entrega2.docx` e `docs/Ameacas_G09_Entrega2.docx`: entrega 2, preservados (descrevem a versão sem contas).
 - `docs/Arquitetura_G09_Entrega1.docx` e `docs/Ameacas_G09_Entrega1.docx`: entrega 1, preservados.
 
 ## Entregas

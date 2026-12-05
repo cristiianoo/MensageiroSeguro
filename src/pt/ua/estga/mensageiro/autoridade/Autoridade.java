@@ -26,6 +26,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 
+import pt.ua.estga.mensageiro.protocolo.LimiteLigacoes;
 import pt.ua.estga.mensageiro.protocolo.Protocolo;
 import pt.ua.estga.mensageiro.seguranca.ArmazemChaves;
 import pt.ua.estga.mensageiro.seguranca.Caminhos;
@@ -49,6 +50,9 @@ public final class Autoridade {
     private static final Duration VALIDADE = Duration.ofDays(365);
     private static final int MAXIMO_CONTAS = 10_000;
 
+    // Criar conta é anónimo: sem limite, qualquer um esgotava as threads.
+    private static final LimiteLigacoes LIMITE = new LimiteLigacoes(64, 32);
+
     private final IdentidadeLocal ca;
 
     private Autoridade(IdentidadeLocal ca) {
@@ -70,8 +74,11 @@ public final class Autoridade {
         Autoridade autoridade = new Autoridade(ca);
 
         char[] segredo = ArmazemChaves.lerSegredo(Caminhos.AUTORIDADE_SEGREDO);
-        SSLContext contexto =
-                ConfiguracaoTLS.criarContexto(Caminhos.AUTORIDADE, segredo);
+        // Não pede certificado a quem cria conta: não precisa de confiar em
+        // nenhuma CA, nem de ler a pasta do projeto (pode ser de outro
+        // utilizador do sistema).
+        SSLContext contexto = ConfiguracaoTLS.criarContextoServidor(
+                Caminhos.AUTORIDADE, segredo);
         java.util.Arrays.fill(segredo, '\0');
 
         Files.createDirectories(Caminhos.EMITIDOS);
@@ -94,7 +101,25 @@ public final class Autoridade {
 
             while (true) {
                 SSLSocket cliente = (SSLSocket) servidor.accept();
-                tarefas.submit(() -> autoridade.atender(cliente));
+                java.net.InetAddress origem = cliente.getInetAddress();
+
+                if (!LIMITE.entrar(origem)) {
+                    try {
+                        cliente.setSoLinger(true, 0);
+                        cliente.close();
+                    } catch (IOException ignorado) {
+                        // Já estava fechada.
+                    }
+                    continue;
+                }
+
+                tarefas.submit(() -> {
+                    try {
+                        autoridade.atender(cliente);
+                    } finally {
+                        LIMITE.sair(origem);
+                    }
+                });
             }
         } catch (java.net.BindException emUso) {
             System.err.println("A porta " + Caminhos.PORTA_AUTORIDADE
@@ -206,28 +231,37 @@ public final class Autoridade {
     // Primeiro arranque
     // ------------------------------------------------------------------
 
+    /**
+     * A Autoridade só olha para os seus próprios ficheiros: quando corre
+     * com outro utilizador do sistema não consegue ler a pasta do relay.
+     * Só no primeiro arranque, sem CA, verifica que não há restos de outra
+     * instalação na pasta comum.
+     */
     private static boolean preparado() throws IOException {
-        Path[] ficheiros = {Caminhos.CA, Caminhos.CA_SEGREDO,
-                Caminhos.AUTORIDADE, Caminhos.AUTORIDADE_SEGREDO,
-                Caminhos.RELAY, Caminhos.RELAY_SEGREDO, Caminhos.CA_PUBLICO};
+        Path[] proprios = {Caminhos.CA, Caminhos.CA_SEGREDO,
+                Caminhos.AUTORIDADE, Caminhos.AUTORIDADE_SEGREDO};
 
         int existentes = 0;
-        for (Path ficheiro : ficheiros) {
+        for (Path ficheiro : proprios) {
             if (Files.exists(ficheiro)) {
                 existentes++;
             }
         }
 
-        if (existentes == ficheiros.length) {
+        if (existentes == proprios.length) {
             return true;
         }
 
-        if (existentes > 0 || Files.exists(Caminhos.RAIZ.resolve("confianca"))
+        if (existentes > 0 || Files.exists(Caminhos.RELAY)
+                || Files.exists(Caminhos.CA_PUBLICO)
+                || Files.exists(Caminhos.RAIZ.resolve("confianca"))
                 || Files.exists(Caminhos.RAIZ.resolve("identidades"))) {
-            throw new IllegalStateException("A pasta " + Caminhos.RAIZ
-                    + " está incompleta ou foi criada pelo script antigo. "
-                    + "Move-a (mv certificados certificados-antigos) e "
-                    + "arranca de novo: a Autoridade cria uma nova.");
+            throw new IllegalStateException("A CA não foi encontrada em "
+                    + Caminhos.RAIZ_AUTORIDADE + ", mas a pasta " + Caminhos.RAIZ
+                    + " já tem identidades (de outra CA, incompletas ou do "
+                    + "script antigo). Se separaste a Autoridade, define "
+                    + "MENSAGEIRO_AUTORIDADE. Senão, move a pasta "
+                    + "(mv certificados certificados-antigos) e arranca de novo.");
         }
         return false;
     }
@@ -273,6 +307,8 @@ public final class Autoridade {
         ArmazemChaves.escreverPublico(Caminhos.RELAY_PUBLICO,
                 CertificadoX509.pem(relay));
 
+        System.out.println("Pasta da Autoridade: " + Caminhos.RAIZ_AUTORIDADE
+                + ". Para a separar do relay: scripts/separar-autoridade.sh.");
         System.out.println("Preparação concluída. Os segredos dos servidores "
                 + "estão em " + Caminhos.RAIZ + " (só legíveis pelo dono).");
     }

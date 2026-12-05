@@ -9,9 +9,11 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 
 import pt.ua.estga.mensageiro.protocolo.Protocolo;
+import pt.ua.estga.mensageiro.seguranca.ConfiguracaoTLS;
 
 /**
  * Falhas de ligação contra um relay verdadeiro, já a correr na mesma pasta
@@ -66,6 +68,64 @@ public final class TesteRobustezRede {
         repeticao();
         falhaAMostrar();
         destinatarioParado();
+        ligacoesAnonimas();
+        limitePorOrigem();
+    }
+
+    /** Sem certificado, não se consegue encher o registo de auditoria. */
+    private static void ligacoesAnonimas() throws Exception {
+        Path registo = Path.of("dados-relay/auditoria.log");
+        long antes = Files.readAllLines(registo).size();
+        SSLContext anonimo = ConfiguracaoTLS.criarContextoSemIdentidade();
+        int recusadas = 0;
+        for (int i = 0; i < 100; i++) {
+            try (SSLSocket s = (SSLSocket) anonimo.getSocketFactory().createSocket()) {
+                s.connect(new InetSocketAddress("localhost", 8443), 5_000);
+                s.setSoTimeout(5_000);
+                s.startHandshake();
+                Protocolo.enviar(new DataOutputStream(s.getOutputStream()),
+                        Protocolo.REGISTAR, new byte[0]);
+                Protocolo.receber(new DataInputStream(s.getInputStream()));
+            } catch (java.io.IOException esperado) {
+                recusadas++;
+            }
+        }
+        long depois = Files.readAllLines(registo).size();
+        exigir(recusadas == 100 && depois - antes < 5,
+                "100 ligações sem certificado recusadas e o registo cresceu "
+                        + (depois - antes) + " linhas");
+    }
+
+    /** Ligações paradas da mesma origem não passam do limite. */
+    private static void limitePorOrigem() throws Exception {
+        java.util.List<java.net.Socket> paradas = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < 64; i++) {
+                java.net.Socket s = new java.net.Socket("localhost", 8443);
+                paradas.add(s);
+            }
+            Thread.sleep(300);
+            try (java.net.Socket a_mais = new java.net.Socket("localhost", 8443)) {
+                a_mais.setSoTimeout(3_000);
+                long inicio = System.nanoTime();
+                int lido;
+                try {
+                    lido = a_mais.getInputStream().read();
+                } catch (java.io.IOException fechada) {
+                    lido = -1;
+                }
+                exigir(lido == -1 && System.nanoTime() - inicio < 2_000_000_000L,
+                        "a ligação 65 da mesma origem é fechada logo");
+            }
+        } finally {
+            for (java.net.Socket s : paradas) {
+                s.close();
+            }
+        }
+        Thread.sleep(500);
+        try (SessaoCliente c = ligar(ContasTeste.CRISTIANO, new Observador())) {
+            exigir(c.ativa(), "fechadas as paradas, os clientes voltam a entrar");
+        }
     }
 
     /** O destinatário recebe no socket mas desaparece sem confirmar. */

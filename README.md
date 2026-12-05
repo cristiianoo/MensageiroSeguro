@@ -200,7 +200,7 @@ Os testes por rede criam as contas `teste-joao` e `teste-cristiano`; correr só 
 
 ## Documentos incluídos
 
-- `docs/Arquitetura_G09_Final.docx` e `docs/Ameacas_G09_Final.docx`: versão final, **por atualizar** com a confirmação de receção, a retoma da auditoria e as correções feitas depois de 23/11.
+- `docs/Arquitetura_G09_Final.docx` e `docs/Ameacas_G09_Final.docx`: versão final, com 22 ameaças.
 - `docs/Arquitetura_G09_Entrega2.docx`, `docs/Ameacas_G09_Entrega2.docx` e `docs/VERIFICACAO_ENTREGA2.txt`: entrega 2, preservados (descrevem a versão sem contas).
 - `docs/Arquitetura_G09_Entrega1.docx` e `docs/Ameacas_G09_Entrega1.docx`: entrega 1, preservados.
 

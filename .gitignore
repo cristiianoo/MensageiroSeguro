@@ -17,6 +17,9 @@ certificados/
 # Dados do relay (mensagens guardadas, diretório, registo de auditoria)
 dados-relay/
 
+# Dados locais do cliente (identificadores das mensagens recebidas)
+dados-cliente/
+
 # Pacotes de entrega
 *.zip
 

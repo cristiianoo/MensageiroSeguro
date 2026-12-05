@@ -21,6 +21,7 @@ import javax.net.ssl.SSLSocket;
 
 import pt.ua.estga.mensageiro.protocolo.Protocolo;
 import pt.ua.estga.mensageiro.seguranca.Caminhos;
+import pt.ua.estga.mensageiro.seguranca.CertificadoX509;
 import pt.ua.estga.mensageiro.seguranca.ConfiguracaoTLS;
 import pt.ua.estga.mensageiro.seguranca.EnvelopeSeguro;
 import pt.ua.estga.mensageiro.seguranca.IdentidadeLocal;
@@ -36,18 +37,31 @@ public final class SessaoCliente implements AutoCloseable {
     /** Recebe o que chega do relay sem ter sido pedido. */
     public interface Ouvinte {
 
-        /** Só é chamado depois de verificar assinatura e decifrar. */
+        /**
+         * Só é chamado depois de verificar assinatura e decifrar. Só deve
+         * regressar com a mensagem mostrada: a seguir é confirmada ao
+         * relay, que a apaga. Se lançar uma exceção, não é confirmada.
+         */
         void mensagemVerificada(String remetente, String texto);
 
         /** O remetente indicado não é fiável: o envelope falhou. */
         void mensagemRejeitada(String motivo);
+
+        /** Mensagem já aceite antes: não volta a ser mostrada. */
+        default void mensagemRepetida(String remetente) {
+        }
+
+        /** Não foi possível verificar agora: fica guardada no relay. */
+        default void mensagemAdiada(String motivo) {
+            mensagemRejeitada("ficou no relay para nova tentativa: " + motivo);
+        }
 
         void ligacaoTerminada(String motivo);
     }
 
     /** O certificado do relay não foi aceite (módulo A). */
     public static final class RelayRejeitado extends IOException {
-        RelayRejeitado(SSLHandshakeException causa) {
+        RelayRejeitado(Exception causa) {
             super("Relay rejeitado: o certificado apresentado não é válido "
                     + "para esta CA ou para localhost.", causa);
         }
@@ -59,6 +73,7 @@ public final class SessaoCliente implements AutoCloseable {
     private final DataInputStream entrada;
     private final DataOutputStream saida;
     private final Ouvinte ouvinte;
+    private final MensagensRecebidas recebidas;
 
     private final ArrayBlockingQueue<Protocolo.Mensagem> respostas =
             new ArrayBlockingQueue<>(16);
@@ -66,8 +81,7 @@ public final class SessaoCliente implements AutoCloseable {
     private final Object pedidos = new Object();
 
     // Limitamos as mensagens que ficam à espera de verificação.
-    // Acima do limite de 200 mensagens por caixa no relay:
-    // um levantamento completo não pode rejeitar entregas.
+    // O relay só envia 32 de cada vez sem confirmação (a janela).
     private final ThreadPoolExecutor entregas = new ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(256),
@@ -82,12 +96,14 @@ public final class SessaoCliente implements AutoCloseable {
             String utilizador,
             IdentidadeLocal identidade,
             SSLSocket ligacao,
+            MensagensRecebidas recebidas,
             Ouvinte ouvinte) throws IOException {
 
         this.utilizador = utilizador;
         this.identidade = identidade;
         this.ligacao = ligacao;
         this.ouvinte = ouvinte;
+        this.recebidas = recebidas;
 
         entrada = new DataInputStream(ligacao.getInputStream());
         saida = new DataOutputStream(ligacao.getOutputStream());
@@ -128,10 +144,13 @@ public final class SessaoCliente implements AutoCloseable {
             Arrays.fill(palavraPasse, '\0');
         }
 
-        SSLSocket ligacao = (SSLSocket)
-                contexto.getSocketFactory().createSocket();
+        MensagensRecebidas recebidas = new MensagensRecebidas(
+                Caminhos.recebidas(utilizador));
+
+        SSLSocket ligacao = null;
 
         try {
+            ligacao = (SSLSocket) contexto.getSocketFactory().createSocket();
             ligacao.setEnabledProtocols(new String[] {"TLSv1.3"});
 
             SSLParameters parametros = ligacao.getSSLParameters();
@@ -149,13 +168,26 @@ public final class SessaoCliente implements AutoCloseable {
                 throw new RelayRejeitado(falhaTLS);
             }
 
+            try {
+                // Um certificado da Autoridade também passaria no TLS.
+                ValidacaoCertificado.exigirPapel((X509Certificate)
+                        ligacao.getSession().getPeerCertificates()[0],
+                        CertificadoX509.Tipo.RELAY);
+            } catch (Exception papelErrado) {
+                throw new RelayRejeitado(papelErrado);
+            }
+
             // A partir daqui podemos ficar à espera de mensagens.
             ligacao.setSoTimeout(0);
 
-            return new SessaoCliente(utilizador, identidade, ligacao, ouvinte);
+            return new SessaoCliente(utilizador, identidade, ligacao,
+                    recebidas, ouvinte);
 
         } catch (Exception erro) {
-            ligacao.close();
+            recebidas.close();
+            if (ligacao != null) {
+                ligacao.close();
+            }
             throw erro;
         }
     }
@@ -243,6 +275,18 @@ public final class SessaoCliente implements AutoCloseable {
         terminarLigacao();
         leitor.interrupt();
         entregas.shutdownNow();
+
+        try {
+            // A mensagem em curso acaba antes de libertarmos o registo.
+            entregas.awaitTermination(2, TimeUnit.SECONDS);
+        } catch (InterruptedException interrompido) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            recebidas.close();
+        } catch (IOException ignorado) {
+            // Cada linha já foi forçada para o disco.
+        }
     }
 
     private void ler() {
@@ -300,13 +344,25 @@ public final class SessaoCliente implements AutoCloseable {
         }
     }
 
+    /**
+     * Trata uma entrega e responde ao relay:
+     * - aceite, repetida ou inválida: confirmada, o relay apaga-a;
+     * - impossível de verificar agora: adiada, o relay mantém-na.
+     *
+     * A ordem importa: mostrar, registar em disco e só depois confirmar.
+     * Uma falha a meio pode mostrar a mensagem outra vez, mas não a perde.
+     */
     private void receberEnvelope(Protocolo.Mensagem entrega) {
+        String id = null;
+        boolean tratada = false;
+
         try {
             String remetente;
             byte[] envelope;
 
             try (DataInputStream dados = new DataInputStream(
                     new ByteArrayInputStream(entrega.dados()))) {
+                id = dados.readUTF();
                 remetente = dados.readUTF();
                 int tamanho = dados.readInt();
 
@@ -322,23 +378,78 @@ public final class SessaoCliente implements AutoCloseable {
                     throw new IllegalArgumentException(
                             "Dados adicionais na entrega.");
                 }
+            } catch (Exception malFormada) {
+                tratada = true;
+                throw malFormada;
             }
 
-            X509Certificate certificado = procurar(remetente);
+            X509Certificate certificado;
+            try {
+                certificado = procurar(remetente);
+            } catch (Exception semCertificado) {
+                // Pode ser passageiro: não deitamos a mensagem fora.
+                avisarAdiada(semCertificado);
+                return;
+            }
 
-            byte[] mensagem = EnvelopeSeguro.abrir(
-                    envelope,
-                    remetente,
-                    utilizador,
-                    certificado.getPublicKey(),
-                    identidade.chavePrivada());
+            EnvelopeSeguro.Aberto aberto;
+            try {
+                aberto = EnvelopeSeguro.abrirComId(
+                        envelope,
+                        remetente,
+                        utilizador,
+                        certificado.getPublicKey(),
+                        identidade.chavePrivada());
+            } catch (Exception invalido) {
+                // Com o certificado validado, tentar de novo não a torna válida.
+                tratada = true;
+                throw invalido;
+            }
 
-            // Só entregamos o conteúdo depois de verificar o envelope.
-            ouvinte.mensagemVerificada(
-                    remetente, new String(mensagem, StandardCharsets.UTF_8));
+            if (recebidas.contem(remetente, aberto.id())) {
+                tratada = true;
+                ouvinte.mensagemRepetida(remetente);
+                return;
+            }
+
+            try {
+                // Só entregamos o conteúdo depois de verificar o envelope.
+                ouvinte.mensagemVerificada(remetente,
+                        new String(aberto.texto(), StandardCharsets.UTF_8));
+                recebidas.acrescentar(remetente, aberto.id());
+                tratada = true;
+            } catch (Exception naoGuardada) {
+                avisarAdiada(naoGuardada);
+            }
 
         } catch (Exception erro) {
             ouvinte.mensagemRejeitada(erro.getMessage());
+        } finally {
+            if (id != null) {
+                responderEntrega(id, tratada);
+            }
+        }
+    }
+
+    private void avisarAdiada(Exception erro) {
+        // Ao fechar, as mensagens em curso ficam no relay: não é um erro.
+        if (ativa) {
+            ouvinte.mensagemAdiada(erro.getMessage());
+        }
+    }
+
+    private void responderEntrega(String id, boolean tratada) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream dados = new DataOutputStream(bytes)) {
+                dados.writeBoolean(tratada);
+                dados.writeUTF(id);
+            }
+            synchronized (saida) {
+                Protocolo.enviar(saida, Protocolo.CONFIRMAR, bytes.toByteArray());
+            }
+        } catch (IOException semLigacao) {
+            // O relay volta a entregá-la e reconhecemo-la como repetida.
         }
     }
 

@@ -19,6 +19,9 @@ public final class Caminhos {
     public static final Path RELAY_PUBLICO =
             RAIZ.resolve("publicos/relay.crt");
 
+    public static final Path AUTORIDADE_PUBLICO =
+            RAIZ.resolve("publicos/autoridade.crt");
+
     /** Só a Autoridade lê estes ficheiros. */
     public static final Path CA = RAIZ.resolve("ca/ca-grupo09.p12");
     public static final Path CA_SEGREDO = RAIZ.resolve("ca/ca.segredo");
@@ -43,10 +46,27 @@ public final class Caminhos {
     }
 
     public static Path conta(String nome) {
-        return CONTAS.resolve(nome + ".p12");
+        return CONTAS.resolve(validar(nome) + ".p12");
+    }
+
+    /** Chave de uma conta cuja criação ainda não terminou. */
+    public static Path contaPendente(String nome) {
+        return CONTAS.resolve(validar(nome) + ".pendente.p12");
     }
 
     public static Path contactos(String nome) {
-        return CONTAS.resolve(nome + ".contactos");
+        return CONTAS.resolve(validar(nome) + ".contactos");
+    }
+
+    public static Path recebidas(String nome) {
+        return Path.of("dados-cliente", validar(nome), "recebidas.log");
+    }
+
+    /** Um nome nunca pode apontar para fora da pasta das contas. */
+    private static String validar(String nome) {
+        if (nome == null || !nome.matches("[a-z0-9_-]{1,32}")) {
+            throw new IllegalArgumentException("Nome de conta inválido.");
+        }
+        return nome;
     }
 }

@@ -116,7 +116,22 @@ public final class EnvelopeSeguro {
         return resultado;
     }
 
+    /** Conteúdo verificado e o identificador que o remetente assinou. */
+    public record Aberto(UUID id, byte[] texto) {
+    }
+
     public static byte[] abrir(
+            byte[] envelope,
+            String remetenteEsperado,
+            String destinatarioEsperado,
+            PublicKey chaveRemetente,
+            PrivateKey chaveDestinatario) throws Exception {
+
+        return abrirComId(envelope, remetenteEsperado, destinatarioEsperado,
+                chaveRemetente, chaveDestinatario).texto();
+    }
+
+    public static Aberto abrirComId(
             byte[] envelope,
             String remetenteEsperado,
             String destinatarioEsperado,
@@ -150,6 +165,7 @@ public final class EnvelopeSeguro {
         byte[] chaveProtegida;
         byte[] nonce;
         byte[] cifra;
+        UUID id;
 
         try (DataInputStream entrada = new DataInputStream(
                 new ByteArrayInputStream(corpo))) {
@@ -174,7 +190,7 @@ public final class EnvelopeSeguro {
 
             validarIdentidade(remetente);
             validarIdentidade(destinatario);
-            UUID.fromString(identificador);
+            id = UUID.fromString(identificador);
 
             if (versao != VERSAO
                     || !remetenteEsperado.equals(remetente)
@@ -199,7 +215,7 @@ public final class EnvelopeSeguro {
                     new GCMParameterSpec(128, nonce));
             aes.updateAAD(metadados);
 
-            return aes.doFinal(cifra);
+            return new Aberto(id, aes.doFinal(cifra));
         } finally {
             java.util.Arrays.fill(chaveAES, (byte) 0);
         }

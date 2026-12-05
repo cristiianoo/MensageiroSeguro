@@ -89,6 +89,29 @@ public final class ValidacaoCertificado {
         return certificado;
     }
 
+    /**
+     * Relay e Autoridade têm ambos CN=localhost e serverAuth: o TLS só
+     * prova que é um servidor da nossa CA. O papel está no OU, que só a
+     * CA escreve.
+     */
+    public static void exigirPapel(
+            X509Certificate certificado, CertificadoX509.Tipo tipo)
+            throws Exception {
+
+        LdapName nome = new LdapName(
+                certificado.getSubjectX500Principal().getName());
+
+        List<String> papeis = nome.getRdns().stream()
+                .filter(r -> "OU".equalsIgnoreCase(r.getType()))
+                .map(r -> r.getValue().toString())
+                .toList();
+
+        if (!papeis.equals(List.of(tipo.papel()))) {
+            throw new IllegalArgumentException(
+                    "O certificado não é de: " + tipo.papel() + ".");
+        }
+    }
+
     private static String obterIdentidade(X509Certificate certificado)
             throws Exception {
 

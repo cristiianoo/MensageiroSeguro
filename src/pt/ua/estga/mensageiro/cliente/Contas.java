@@ -6,10 +6,12 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,7 +22,9 @@ import pt.ua.estga.mensageiro.autoridade.PedidoConta;
 import pt.ua.estga.mensageiro.protocolo.Protocolo;
 import pt.ua.estga.mensageiro.seguranca.ArmazemChaves;
 import pt.ua.estga.mensageiro.seguranca.Caminhos;
+import pt.ua.estga.mensageiro.seguranca.CertificadoX509;
 import pt.ua.estga.mensageiro.seguranca.ConfiguracaoTLS;
+import pt.ua.estga.mensageiro.seguranca.IdentidadeLocal;
 import pt.ua.estga.mensageiro.seguranca.ValidacaoCertificado;
 
 /** Contas guardadas neste computador e criação de contas novas. */
@@ -31,16 +35,29 @@ public final class Contas {
     private Contas() {
     }
 
+    /** O nome pertence a outra pessoa. */
+    public static final class NomeOcupado extends IOException {
+        NomeOcupado(String motivo) {
+            super(motivo);
+        }
+    }
+
     public static boolean existe(String nome) {
-        return Files.exists(Caminhos.conta(nome));
+        return nome.matches("[a-z0-9_-]{3,32}")
+                && Files.exists(Caminhos.conta(nome));
     }
 
     /**
      * Cria uma conta nova:
      * 1. gera o par de chaves aqui (a chave privada nunca sai daqui);
-     * 2. pede à Autoridade um certificado, com prova de posse;
-     * 3. confirma que o certificado é da CA, para este nome e esta chave;
-     * 4. guarda chave e certificado num PKCS12 cifrado com a palavra-passe.
+     * 2. guarda-o já, cifrado com a palavra-passe, como conta pendente;
+     * 3. pede à Autoridade um certificado, com prova de posse;
+     * 4. confirma que o certificado é da CA, para este nome e esta chave;
+     * 5. guarda a conta definitiva e apaga a pendente.
+     *
+     * Se falhar depois do passo 2, repetir com a mesma palavra-passe usa a
+     * mesma chave, e a Autoridade devolve o certificado já emitido. Sem
+     * isto, uma resposta perdida deixava o nome ocupado para sempre.
      *
      * A palavra-passe não é enviada a ninguém.
      */
@@ -59,11 +76,17 @@ public final class Contas {
                     "Já existe a conta " + nome + " neste computador.");
         }
 
-        KeyPairGenerator gerador = KeyPairGenerator.getInstance("RSA");
-        gerador.initialize(3072);
-        KeyPair chaves = gerador.generateKeyPair();
+        Path pendente = Caminhos.contaPendente(nome);
+        KeyPair chaves = chavesPendentes(nome, pendente, palavraPasse);
 
-        byte[] resposta = pedirCertificado(PedidoConta.criar(nome, chaves));
+        byte[] resposta;
+        try {
+            resposta = pedirCertificado(PedidoConta.criar(nome, chaves));
+        } catch (NomeOcupado definitivo) {
+            // Esta chave nunca vai servir: a próxima tentativa é limpa.
+            Files.deleteIfExists(pendente);
+            throw definitivo;
+        }
 
         // Não confiamos cegamente na resposta: tem de ser um certificado
         // de utilizador da nossa CA, com o nome pedido e a nossa chave.
@@ -78,6 +101,37 @@ public final class Contas {
         ArmazemChaves.guardarIdentidade(Caminhos.conta(nome), nome,
                 chaves.getPrivate(), palavraPasse,
                 certificado, ConfiguracaoTLS.lerCA());
+        Files.deleteIfExists(pendente);
+    }
+
+    private static KeyPair chavesPendentes(
+            String nome, Path pendente, char[] palavraPasse) throws Exception {
+
+        if (Files.exists(pendente)) {
+            try {
+                IdentidadeLocal guardada = IdentidadeLocal.carregar(
+                        pendente, palavraPasse, nome);
+                return new KeyPair(guardada.certificado().getPublicKey(),
+                        guardada.chavePrivada());
+            } catch (IOException outraPalavraPasse) {
+                throw new IllegalStateException("A criação da conta " + nome
+                        + " ficou a meio. Usa a palavra-passe que escolheste "
+                        + "nessa altura, ou apaga " + pendente
+                        + " para desistir.", outraPalavraPasse);
+            }
+        }
+
+        KeyPairGenerator gerador = KeyPairGenerator.getInstance("RSA");
+        gerador.initialize(3072);
+        KeyPair chaves = gerador.generateKeyPair();
+
+        // O PKCS12 exige um certificado. Este é provisório e autoassinado:
+        // só transporta a chave pública e ninguém confia nele.
+        ArmazemChaves.guardarIdentidade(pendente, nome,
+                chaves.getPrivate(), palavraPasse,
+                CertificadoX509.criarCA(
+                        chaves, "provisorio", Duration.ofDays(3650)));
+        return chaves;
     }
 
     private static byte[] pedirCertificado(PedidoConta pedido)
@@ -104,12 +158,21 @@ public final class Contas {
             }
             ligacao.setSoTimeout(15_000);
 
+            ligacao.startHandshake();
+            ValidacaoCertificado.exigirPapel((X509Certificate)
+                    ligacao.getSession().getPeerCertificates()[0],
+                    CertificadoX509.Tipo.AUTORIDADE);
+
             Protocolo.enviar(new DataOutputStream(ligacao.getOutputStream()),
                     Protocolo.CRIAR_CONTA, pedido.codificar());
 
             Protocolo.Mensagem resposta = Protocolo.receber(
                     new DataInputStream(ligacao.getInputStream()));
 
+            if (resposta.tipo() == Protocolo.NOME_OCUPADO) {
+                throw new NomeOcupado(new String(
+                        resposta.dados(), StandardCharsets.UTF_8));
+            }
             if (resposta.tipo() == Protocolo.ERRO) {
                 throw new IllegalStateException("Conta recusada: " + new String(
                         resposta.dados(), StandardCharsets.UTF_8));

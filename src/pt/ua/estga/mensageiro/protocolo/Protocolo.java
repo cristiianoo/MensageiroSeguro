@@ -11,12 +11,16 @@ public final class Protocolo {
     public static final int ENVIAR = 3;
     // Sem dados: a identidade vem sempre do certificado da sessão TLS.
     public static final int LEVANTAR = 4;
+    // boolean (tratada ou adiada) + id da entrega. Não tem resposta.
+    public static final int CONFIRMAR = 5;
     // Só para a Autoridade (porta 8444): nome, chave pública, prova de posse.
     public static final int CRIAR_CONTA = 10;
     public static final int ENTREGA = 102;
 
     public static final int SUCESSO = 100;
     public static final int CERTIFICADO = 101;
+    // O nome pertence a outra chave: repetir o pedido não adianta.
+    public static final int NOME_OCUPADO = 198;
     public static final int ERRO = 199;
 
     public static final int TAMANHO_MAXIMO = 64 * 1024;

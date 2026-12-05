@@ -4,15 +4,18 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
@@ -93,6 +96,10 @@ public final class Autoridade {
                 SSLSocket cliente = (SSLSocket) servidor.accept();
                 tarefas.submit(() -> autoridade.atender(cliente));
             }
+        } catch (java.net.BindException emUso) {
+            System.err.println("A porta " + Caminhos.PORTA_AUTORIDADE
+                    + " já está em uso. Há outra Autoridade a correr?");
+            System.exit(1);
         }
     }
 
@@ -121,7 +128,8 @@ public final class Autoridade {
                 Protocolo.enviar(saida, Protocolo.CERTIFICADO,
                         certificado.getEncoded());
             } catch (FileAlreadyExistsException ocupado) {
-                responder(saida, Protocolo.ERRO, "Esse nome já está em uso.");
+                responder(saida, Protocolo.NOME_OCUPADO,
+                        "Esse nome já está em uso.");
             } catch (Exception recusado) {
                 System.out.println("Pedido recusado: " + recusado.getMessage());
                 responder(saida, Protocolo.ERRO, recusado.getMessage());
@@ -142,6 +150,20 @@ public final class Autoridade {
     synchronized X509Certificate emitir(PedidoConta pedido) throws Exception {
         PublicKey chave = pedido.validar();
 
+        Path destino = Caminhos.EMITIDOS.resolve(pedido.nome() + ".cer");
+
+        if (Files.exists(destino)) {
+            // A resposta anterior pode ter-se perdido. Só quem provou ter
+            // a mesma chave recebe o mesmo certificado.
+            X509Certificate existente = ler(destino);
+            if (existente.getPublicKey().equals(chave)) {
+                existente.checkValidity();
+                System.out.println("Conta confirmada de novo: " + pedido.nome());
+                return existente;
+            }
+            throw new FileAlreadyExistsException(pedido.nome());
+        }
+
         if (contarEmitidos() >= MAXIMO_CONTAS) {
             throw new IllegalStateException("Limite de contas atingido.");
         }
@@ -150,9 +172,13 @@ public final class Autoridade {
                 ca.certificado(), ca.chavePrivada(), chave, pedido.nome(),
                 CertificadoX509.Tipo.CLIENTE, VALIDADE);
 
-        // CREATE_NEW falha se o nome já existir: o primeiro fica com ele.
-        Files.write(Caminhos.EMITIDOS.resolve(pedido.nome() + ".cer"),
-                certificado.getEncoded(), StandardOpenOption.CREATE_NEW);
+        // Escrita atómica: uma falha não deixa um certificado incompleto a
+        // ocupar o nome.
+        Path temporario = Caminhos.EMITIDOS.resolve(pedido.nome() + ".tmp");
+        Files.write(temporario, certificado.getEncoded(),
+                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE, StandardOpenOption.SYNC);
+        Files.move(temporario, destino, StandardCopyOption.ATOMIC_MOVE);
 
         System.out.println("Conta criada: " + pedido.nome());
         return certificado;
@@ -160,7 +186,14 @@ public final class Autoridade {
 
     private static long contarEmitidos() throws IOException {
         try (Stream<Path> ficheiros = Files.list(Caminhos.EMITIDOS)) {
-            return ficheiros.count();
+            return ficheiros.filter(f -> f.toString().endsWith(".cer")).count();
+        }
+    }
+
+    private static X509Certificate ler(Path ficheiro) throws Exception {
+        try (InputStream entrada = Files.newInputStream(ficheiro)) {
+            return (X509Certificate) CertificateFactory.getInstance("X.509")
+                    .generateCertificate(entrada);
         }
     }
 
@@ -189,7 +222,8 @@ public final class Autoridade {
             return true;
         }
 
-        if (existentes > 0 || Files.exists(Caminhos.RAIZ.resolve("confianca"))) {
+        if (existentes > 0 || Files.exists(Caminhos.RAIZ.resolve("confianca"))
+                || Files.exists(Caminhos.RAIZ.resolve("identidades"))) {
             throw new IllegalStateException("A pasta " + Caminhos.RAIZ
                     + " está incompleta ou foi criada pelo script antigo. "
                     + "Move-a (mv certificados certificados-antigos) e "
@@ -219,17 +253,19 @@ public final class Autoridade {
         KeyPair chavesAutoridade = gerador.generateKeyPair();
         X509Certificate autoridade = CertificadoX509.emitir(ca,
                 chavesCA.getPrivate(), chavesAutoridade.getPublic(),
-                "localhost", CertificadoX509.Tipo.SERVIDOR, VALIDADE);
+                "localhost", CertificadoX509.Tipo.AUTORIDADE, VALIDADE);
         ArmazemChaves.guardarIdentidade(Caminhos.AUTORIDADE, "autoridade",
                 chavesAutoridade.getPrivate(),
                 ArmazemChaves.criarSegredo(Caminhos.AUTORIDADE_SEGREDO),
                 autoridade, ca);
+        ArmazemChaves.escreverPublico(Caminhos.AUTORIDADE_PUBLICO,
+                CertificadoX509.pem(autoridade));
 
         // Identidade do relay: TLS e assinatura dos pontos de controlo.
         KeyPair chavesRelay = gerador.generateKeyPair();
         X509Certificate relay = CertificadoX509.emitir(ca,
                 chavesCA.getPrivate(), chavesRelay.getPublic(),
-                "localhost", CertificadoX509.Tipo.SERVIDOR, VALIDADE);
+                "localhost", CertificadoX509.Tipo.RELAY, VALIDADE);
         ArmazemChaves.guardarIdentidade(Caminhos.RELAY, "relay",
                 chavesRelay.getPrivate(),
                 ArmazemChaves.criarSegredo(Caminhos.RELAY_SEGREDO),

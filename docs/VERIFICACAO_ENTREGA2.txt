@@ -1,0 +1,111 @@
+MENSAGEIRO SEGURO — GRUPO 9 — VERIFICAÇÃO DA ENTREGA 2
+João Pedro Soares de Oliveira / Cristiano Norberto Pereira Dias Miguel Saraiva
+30/11/2026
+
+1. O QUE PERTENCE A ESTA ENTREGA
+Núcleo comum completo: vários clientes, registo e descoberta, envio online,
+armazenamento para destinatário desligado e levantamento autorizado.
+Módulo A: TLS com certificados de cliente e relay, incluindo rejeições.
+Módulo B: envelope híbrido cifrado e assinado, com deteção de adulteração.
+Módulo C: auditoria encadeada, pontos assinados e verificador independente.
+Arquitetura v2 completa e relatório de ameaças v2 (14 ameaças; mínimo 8).
+Os documentos da entrega 1 são incluídos com os nomes originais.
+O contexto humanitário não acrescenta requisitos ao enunciado do Grupo 9.
+
+2. PREPARAR NUM COMPUTADOR COM JDK 21
+Abrir o Terminal na raiz da pasta extraída.
+Se já tens identidades válidas, conserva-as e usa as respetivas palavras-passe.
+Numa extração nova, preparar identidades de demonstração uma vez:
+  bash scripts/gerar-certificados.sh
+O script cria a CA, relay, João, Cristiano e a confiança. Pede uma palavra-passe
+com pelo menos 6 caracteres e usa-a em todos os PKCS12 de demonstração.
+Não partilhar estes ficheiros privados com o professor nem publicá-los no git.
+Não gerar outra CA por cima de dados-relay já preenchido: certificados antigos,
+assinaturas da auditoria e mensagens pendentes dependem das chaves anteriores.
+
+Compilar e correr os testes isolados:
+  bash scripts/compilar.sh
+  bash scripts/testar-envelope.sh
+  bash scripts/testar-certificados.sh
+  bash scripts/testar-entrega2.sh
+Esperado: todos os casos terminam em OK; qualquer falha dá código não zero.
+TesteEntrega2 cria ficheiros temporários e não altera as caixas reais.
+
+3. TESTE PELA REDE COM REINÍCIO
+Usar uma extração nova e as identidades de demonstração com a mesma palavra-passe.
+Não deixar clientes de consola ou Swing ligados durante este teste.
+O teste usa as caixas reais desta extração; preparar uma extração separada
+permite evitar misturar mensagens anteriores com as mensagens de teste.
+
+Terminal 1:
+  java -cp out pt.ua.estga.mensageiro.relay.Relay
+Introduzir as duas palavras-passe e esperar por «Relay à escuta».
+
+Terminal 2, na mesma pasta:
+  java -cp out pt.ua.estga.mensageiro.cliente.TesteRede guardar
+Introduzir a palavra-passe. Esperado: mensagem online verificada, 3 guardadas,
+João levanta 0, caixa alheia recusada, sem registo recusado e sem certificado recusado.
+
+No Terminal 1, parar com Ctrl+C e voltar a arrancar o mesmo relay.
+No Terminal 2:
+  java -cp out pt.ua.estga.mensageiro.cliente.TesteRede levantar
+Esperado: 3 mensagens verificadas pela ordem certa; segundo levantamento vazio;
+certificado do João encontrado no diretório persistente.
+Parar o relay com Ctrl+C para fechar o registo com um ponto assinado.
+
+4. REJEITAR RELAYS FALSOS
+O relay verdadeiro tem de estar parado: o teste usa localhost:8443.
+  java -cp out pt.ua.estga.mensageiro.cliente.TesteRelayFalso
+Introduzir a palavra-passe da preparação de demonstração.
+Esperado: autoassinado fora da CA recusado; certificado apenas clientAuth recusado.
+O teste cria e apaga uma identidade falsa temporária através do keytool do JDK.
+
+5. AUDITORIA
+Depois de existir atividade no relay e de o parar:
+  bash scripts/testar-auditoria.sh
+Esperado: original aceite; alteração, remoção e reordenação rejeitadas.
+Para verificar sem o script:
+  java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria dados-relay/auditoria.log certificados/publicos/relay.crt certificados/publicos/ca-grupo09.crt
+A CA e o certificado esperado do relay devem vir de uma origem confiável.
+O verificador assinala finais ainda sem ponto assinado; «cadeia coerente» não
+prova que esses eventos foram autenticados. Preservar externamente a linha C
+completa e o certificado esperado permite comparar verificações futuras.
+A comparação com essa âncora externa não é automática nesta versão.
+Se uma paragem abrupta deixar entradas sem ponto assinado, o relay recusa
+retomar esse histórico. Preservar o ficheiro para análise: esta versão não
+recupera automaticamente um final incompleto nem o assina retroativamente.
+
+6. EXPERIMENTAR A INTERFACE
+Com o relay a correr e sem a mesma identidade já ligada:
+  java -cp out pt.ua.estga.mensageiro.cliente.ClienteGUI joao
+  java -cp out pt.ua.estga.mensageiro.cliente.ClienteGUI cristiano
+Confirmar ligação, procura, envio nos dois sentidos, receção e fecho da janela.
+A revisão de 30/11 verificou por rede SessaoCliente, partilhada pela consola e
+pela janela. A apresentação visual Swing precisa de confirmação no computador
+de demonstração. Não se declara aqui um teste visual que não foi executado.
+
+7. O QUE FOI EXECUTADO NESTA REVISÃO
+Java 21.0.13.1; identidades temporárias, sem usar as palavras-passe do grupo.
+- TesteEnvelope: 7 casos.
+- TesteCertificados: 5 casos.
+- TesteEntrega2: armazenamento, limites, ordem, falha de escrita, auditoria,
+  retoma, chave errada, cadeia recalculada e limitação de truncagem.
+- TesteRede: troca online, 3 mensagens offline, reinício e controlo de acesso.
+- TesteRelayFalso: autoassinado e finalidade clientAuth.
+- testar-auditoria.sh: original e três cópias adulteradas.
+- Verificador com certificado clientAuth do João: recusado como relay.
+Resultados em evidencias/*-revisao.txt. As evidências sem esse sufixo são anteriores.
+
+8. LIMITAÇÕES QUE TEMOS DE SABER EXPLICAR
+TLS protege cada ligação; o envelope protege o conteúdo perante o relay.
+A auditoria prova o que foi assinado, não a verdade nem a completude dos eventos.
+Não há deteção de repetição de envelopes nem revogação automática.
+Sem confirmação do cliente, escrever no socket não garante processamento.
+Uma falha de auditoria pode acontecer depois de uma operação já ter sido executada;
+a operação não é desfeita e o remetente não deve assumir que falhou sem efeitos.
+O relay vê metadados e pode atrasar ou descartar envelopes.
+Limites locais não equivalem a proteção completa contra negação de serviço.
+
+ATUALIZAÇÃO DA VALIDAÇÃO LOCAL — 30/11/2026
+A interface Swing foi confirmada no macOS, resolvendo a indicação anterior de verificação pendente.
+Resultados em evidencias/validacao-local-macos-2026-11-30.txt.

@@ -4,6 +4,7 @@ import java.io.Console;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 
+import pt.ua.estga.mensageiro.autoridade.PedidoConta;
 import pt.ua.estga.mensageiro.seguranca.ConfiguracaoTLS;
 
 /**
@@ -38,6 +39,13 @@ public final class Cliente {
         if (Contas.existe(utilizador)) {
             palavraPasse = consola.readPassword("Palavra-passe: ");
         } else {
+            try {
+                PedidoConta.validarNome(utilizador);
+            } catch (IllegalArgumentException erro) {
+                System.err.println(erro.getMessage());
+                return;
+            }
+
             String resposta = consola.readLine("Não existe a conta %s neste "
                     + "computador. Criar conta nova? (s/n) ", utilizador);
 
@@ -68,6 +76,18 @@ public final class Cliente {
             }
 
             @Override
+            public void mensagemRepetida(String remetente) {
+                System.out.println("\nMensagem repetida de " + remetente
+                        + " ignorada: já tinha sido recebida.");
+            }
+
+            @Override
+            public void mensagemAdiada(String motivo) {
+                System.err.println("\nMensagem por verificar, fica no relay: "
+                        + motivo);
+            }
+
+            @Override
             public void ligacaoTerminada(String motivo) {
                 System.err.println("\nLigação terminada: " + motivo);
             }
@@ -85,8 +105,11 @@ public final class Cliente {
             System.err.println("Palavra-passe incorreta.");
             return;
         } catch (java.net.ConnectException erro) {
-            System.err.println("Não foi possível ligar ao relay. "
-                    + "Está a correr?");
+            System.err.println("Não foi possível ligar ao relay em "
+                    + "localhost:8443. Está a correr?");
+            return;
+        } catch (java.io.IOException erro) {
+            System.err.println(erro.getMessage());
             return;
         }
 

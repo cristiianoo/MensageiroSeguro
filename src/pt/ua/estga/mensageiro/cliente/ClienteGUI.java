@@ -474,6 +474,16 @@ public final class ClienteGUI implements SessaoCliente.Ouvinte {
     }
 
     private void sair() {
+        // Já foram confirmadas ao relay e não há histórico em disco:
+        // fechar agora perdia-as sem terem sido lidas.
+        if (!porLer.isEmpty() && JOptionPane.showConfirmDialog(janela,
+                "Tens mensagens por ler de: " + String.join(", ", porLer)
+                        + ".\nSe saíres agora, perdem-se. Sair?",
+                "Mensagens por ler", JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
+            return;
+        }
+
         SessaoCliente aberta = sessao;
         if (aberta != null) {
             aberta.close();
@@ -488,11 +498,16 @@ public final class ClienteGUI implements SessaoCliente.Ouvinte {
 
     @Override
     public void mensagemVerificada(String remetente, String texto) {
-        SwingUtilities.invokeLater(() -> {
+        // Esperamos que fique no ecrã: a seguir é confirmada e apagada do
+        // relay. Nunca somos chamados pela thread da interface.
+        esperarInterface(() -> {
             // Só chegamos aqui com a assinatura verificada: o remetente
             // é mesmo quem diz ser, por isso pode entrar nos contactos.
             juntarContacto(remetente);
             acrescentar(remetente, remetente, texto);
+            if (listaContactos.isSelectionEmpty()) {
+                listaContactos.setSelectedValue(remetente, true);
+            }
             evento("Mensagem de " + remetente
                     + ": assinatura verificada e conteúdo decifrado.");
         });
@@ -510,6 +525,18 @@ public final class ClienteGUI implements SessaoCliente.Ouvinte {
     }
 
     @Override
+    public void mensagemRepetida(String remetente) {
+        SwingUtilities.invokeLater(() -> evento("Mensagem repetida de "
+                + remetente + " ignorada: já tinha sido recebida."));
+    }
+
+    @Override
+    public void mensagemAdiada(String motivo) {
+        SwingUtilities.invokeLater(() -> evento(
+                "Mensagem por verificar, fica no relay: " + motivo));
+    }
+
+    @Override
     public void ligacaoTerminada(String motivo) {
         SwingUtilities.invokeLater(() -> {
             evento("Ligação terminada: " + motivo);
@@ -522,6 +549,18 @@ public final class ClienteGUI implements SessaoCliente.Ouvinte {
     // ------------------------------------------------------------------
     // Auxiliares
     // ------------------------------------------------------------------
+
+    private static void esperarInterface(Runnable tarefa) {
+        try {
+            SwingUtilities.invokeAndWait(tarefa);
+        } catch (InterruptedException aFechar) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("A janela está a fechar.", aFechar);
+        } catch (java.lang.reflect.InvocationTargetException erro) {
+            throw new IllegalStateException(
+                    "Não foi possível mostrar a mensagem.", erro);
+        }
+    }
 
     /** Corre um pedido fora da interface e volta a ela com o resultado. */
     private <T> void emFundo(Callable<T> pedido, Consumer<T> sucesso,

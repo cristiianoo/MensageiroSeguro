@@ -5,21 +5,28 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
-
-import pt.ua.estga.mensageiro.protocolo.Protocolo;
 
 public final class SessoesRelay {
 
-    /** Resultado de um envio: entregue de imediato ou guardado. */
-    public enum Resultado { ENTREGUE, GUARDADO }
+    /** ENCAMINHADO: o destinatário está ligado. Não é prova de receção. */
+    public enum Resultado { ENCAMINHADO, GUARDADO }
 
     /** Pedido ENVIAR já validado. */
     public record PedidoEnvio(String destinatario, byte[] entrega) {
     }
 
-    private final ConcurrentHashMap<String, DataOutputStream> ligacoes =
+    private final ConcurrentHashMap<String, LigacaoCliente> ligacoes =
+            new ConcurrentHashMap<>();
+
+    // Todas as ligações abertas, registadas ou não, para o vigia.
+    private final Set<LigacaoCliente> abertas = ConcurrentHashMap.newKeySet();
+
+    // Guardar, levantar e confirmar não se cruzam na mesma caixa.
+    private final ConcurrentHashMap<String, ReentrantLock> trincos =
             new ConcurrentHashMap<>();
 
     private final ArmazemMensagens armazem;
@@ -28,14 +35,49 @@ public final class SessoesRelay {
         this.armazem = armazem;
     }
 
-    public boolean adicionar(String identidade, DataOutputStream saida) {
-        // Nesta versão permitimos uma ligação por utilizador.
-        return ligacoes.putIfAbsent(identidade, saida) == null;
+    void abrir(LigacaoCliente ligacao) {
+        abertas.add(ligacao);
     }
 
-    public void remover(String identidade, DataOutputStream saida) {
+    /**
+     * Uma ligação por utilizador: a mais recente substitui a anterior.
+     * Quem perde a rede sem fechar a ligação consegue assim voltar a
+     * entrar. As duas provaram, por TLS, ter a mesma chave privada.
+     */
+    void adicionar(String identidade, LigacaoCliente ligacao) {
+        LigacaoCliente anterior = ligacoes.put(identidade, ligacao);
+
+        if (anterior == ligacao) {
+            return;
+        }
+        if (anterior != null) {
+            // Fechar pode demorar, se a ligação antiga estiver parada.
+            Thread.ofVirtual().start(anterior::fechar);
+        }
+
+        ligacao.iniciarEntregas(id -> {
+            byte[] guardada = armazem.ler(identidade, id);
+            return guardada == null ? null : comIdentificador(id, guardada);
+        });
+    }
+
+    void remover(String identidade, LigacaoCliente ligacao) {
+        abertas.remove(ligacao);
         // Uma ligação antiga não deve remover uma ligação nova.
-        ligacoes.remove(identidade, saida);
+        if (identidade != null) {
+            ligacoes.remove(identidade, ligacao);
+        }
+        ligacao.fechar();
+    }
+
+    /** Fecha as ligações cuja escrita está parada há demasiado tempo. */
+    void fecharBloqueadas(long limiteNanos) {
+        for (LigacaoCliente ligacao : abertas) {
+            if (ligacao.bloqueada(limiteNanos)) {
+                abertas.remove(ligacao);
+                Thread.ofVirtual().start(ligacao::fechar);
+            }
+        }
     }
 
     /**
@@ -82,8 +124,8 @@ public final class SessoesRelay {
     }
 
     /**
-     * Entrega de imediato se o destinatário estiver ligado; caso contrário
-     * guarda para levantamento posterior.
+     * Guarda sempre em disco antes de responder ao remetente. Se o
+     * destinatário estiver ligado, a entrega fica também na fila dele.
      *
      * @param registado indica se o destinatário existe no diretório
      */
@@ -91,37 +133,99 @@ public final class SessoesRelay {
             PedidoEnvio pedido, Predicate<String> registado)
             throws IOException {
 
+        String destinatario = pedido.destinatario();
+
         // Não guardamos mensagens para quem nunca se registou.
-        if (!registado.test(pedido.destinatario())) {
+        if (!registado.test(destinatario)) {
             throw new IOException("Destinatário desconhecido.");
         }
 
-        DataOutputStream destino = ligacoes.get(pedido.destinatario());
+        ReentrantLock trinco = trinco(destinatario);
+        trinco.lock();
+        try {
+            String id = armazem.guardar(destinatario, pedido.entrega());
+            LigacaoCliente destino = ligacoes.get(destinatario);
 
-        if (destino != null) {
-            try {
-                enviarEntrega(destino, pedido.entrega());
-                return Resultado.ENTREGUE;
-            } catch (IOException ligacaoCaiu) {
-                // A ligação caiu entretanto: passamos a guardar.
+            return destino != null && destino.pronta() && destino.oferecer(id)
+                    ? Resultado.ENCAMINHADO
+                    : Resultado.GUARDADO;
+        } finally {
+            trinco.unlock();
+        }
+    }
+
+    /**
+     * Põe na fila do próprio utilizador as mensagens por confirmar.
+     *
+     * @return quantas foram postas na fila (as já em curso não contam)
+     */
+    int levantar(String identidade, LigacaoCliente ligacao)
+            throws IOException {
+
+        ReentrantLock trinco = trinco(identidade);
+        trinco.lock();
+        try {
+            int oferecidas = 0;
+            for (String id : armazem.pendentes(identidade)) {
+                if (ligacao.oferecer(id)) {
+                    oferecidas++;
+                }
+            }
+            ligacao.marcarPronta();
+            return oferecidas;
+        } finally {
+            trinco.unlock();
+        }
+    }
+
+    /**
+     * Confirmação do destinatário. A caixa é a da identidade TLS e só se
+     * aceita uma entrega que tenha sido enviada nesta mesma ligação.
+     *
+     * @return true se a entrega foi apagada
+     */
+    boolean confirmar(String identidade, LigacaoCliente ligacao, byte[] dados)
+            throws IOException {
+
+        boolean tratada;
+        String id;
+
+        try (DataInputStream entrada = new DataInputStream(
+                new ByteArrayInputStream(dados))) {
+            tratada = entrada.readBoolean();
+            id = entrada.readUTF();
+
+            if (entrada.read() != -1) {
+                throw new IOException("Dados adicionais na confirmação.");
             }
         }
 
-        armazem.guardar(pedido.destinatario(), pedido.entrega());
-        return Resultado.GUARDADO;
-    }
-
-    /** Entrega ao próprio utilizador as mensagens guardadas para ele. */
-    public int levantar(String identidade, DataOutputStream saida)
-            throws IOException {
-        return armazem.levantar(identidade,
-                entrega -> enviarEntrega(saida, entrega));
-    }
-
-    private static void enviarEntrega(DataOutputStream destino, byte[] dados)
-            throws IOException {
-        synchronized (destino) {
-            Protocolo.enviar(destino, Protocolo.ENTREGA, dados);
+        ReentrantLock trinco = trinco(identidade);
+        trinco.lock();
+        try {
+            // Apagar antes de libertar: um LEVANTAR não a volta a oferecer.
+            if (!ligacao.aguarda(id)) {
+                return false;
+            }
+            boolean apagada = tratada && armazem.apagar(identidade, id);
+            ligacao.libertar(id);
+            return apagada;
+        } finally {
+            trinco.unlock();
         }
+    }
+
+    private ReentrantLock trinco(String identidade) {
+        return trincos.computeIfAbsent(identidade, i -> new ReentrantLock());
+    }
+
+    private static byte[] comIdentificador(String id, byte[] guardada)
+            throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream entrega = new DataOutputStream(bytes)) {
+            entrega.writeUTF(id);
+            entrega.write(guardada);
+        }
+        return bytes.toByteArray();
     }
 }

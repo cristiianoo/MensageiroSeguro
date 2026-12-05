@@ -30,8 +30,19 @@ public final class CertificadoX509 {
     public enum Tipo {
         /** Utilizador: autentica-se no relay e assina envelopes. */
         CLIENTE,
-        /** Relay ou Autoridade: servidor TLS em localhost. */
-        SERVIDOR
+        /** Servidor TLS em localhost que encaminha e assina a auditoria. */
+        RELAY,
+        /** Servidor TLS em localhost que emite certificados. */
+        AUTORIDADE;
+
+        /** Papel escrito no certificado (OU). */
+        public String papel() {
+            return switch (this) {
+                case CLIENTE -> "Clientes";
+                case RELAY -> "Relay";
+                case AUTORIDADE -> "Autoridade";
+            };
+        }
     }
 
     // Identificadores de objeto (OID) usados.
@@ -76,8 +87,7 @@ public final class CertificadoX509 {
             Tipo tipo,
             Duration validade) throws Exception {
 
-        byte[] sujeito = nome(cn,
-                tipo == Tipo.CLIENTE ? "Clientes" : "Servidores", "ESTGA");
+        byte[] sujeito = nome(cn, tipo.papel(), "ESTGA");
 
         byte[] extensoes;
 

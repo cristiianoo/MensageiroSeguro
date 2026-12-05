@@ -1,0 +1,238 @@
+# bash scripts/testar-tudo.sh — 2026-12-05
+# openjdk version "25.0.5" 2026-10-20
+# Pasta temporária, CA nova. Executado com apoio de IA (Claude Code). Não corrido em JDK 21 nem macOS.
+Compilação concluída.
+
+== Envelope ==
+OK — conteúdo recuperado corretamente.
+Olá, Cristiano! Primeira mensagem protegida.
+OK — envelope adulterado rejeitado.
+OK — conteúdo cifrado alterado rejeitado.
+OK — metadados alterados rejeitados.
+OK — chave privada diferente rejeitada.
+OK — corpo reassinado por terceiro rejeitado.
+OK — envelope reencaminhado a outro destinatário rejeitado.
+-> PASSOU
+
+== Certificados ==
+OK — certificado do joao aceite para joao.
+OK — certificado de outro utilizador rejeitado.
+OK — certificado do relay rejeitado como utilizador.
+OK — certificado da CA rejeitado como utilizador.
+OK — certificado de outra CA rejeitado.
+OK — Autoridade, cliente e CA não passam por relay.
+OK — certificado adulterado rejeitado.
+-> PASSOU
+
+== Pedidos de conta ==
+OK — pedido válido aceite.
+OK — prova de posse com outra chave rejeitada.
+OK — nome alterado depois de assinado rejeitado.
+OK — chave de 2048 bits rejeitada.
+OK — nome reservado rejeitado.
+OK — nome com caracteres inválidos rejeitado.
+OK — assinatura adulterada rejeitada.
+-> PASSOU
+
+== Armazém e auditoria ==
+OK — limite de 200 mensagens
+OK — nome de caixa inválido recusado
+OK — outra caixa não recebe mensagens do Cristiano
+OK — persistência após reabrir armazém
+OK — 200 mensagens por ordem; ler não apaga
+OK — só a confirmação esvazia a caixa
+OK — pontos automáticos aos 10 eventos e no fecho
+OK — retoma válida preserva sequência e assinaturas
+OK — chave pública diferente rejeitada
+OK — verificador recusa alterado
+OK — retoma recusa alterado
+OK — verificador recusa removido
+OK — retoma recusa removido
+OK — verificador recusa reordenado
+OK — retoma recusa reordenado
+OK — cadeia recalculada sem chave do relay rejeitada
+OK — final sem assinatura: retoma assinala-o em vez de o autenticar
+OK — última linha incompleta preservada à parte e assinalada
+OK — falha de escrita propagada
+OK — operações seguintes recusadas após falha de auditoria
+OK — limitação: prefixo assinado exige âncora externa
+-> PASSOU
+
+== Robustez ==
+OK — pendente posta na fila.
+OK — online encaminhada.
+OK — escrever na ligação não apaga a mensagem.
+OK — mensagens em curso não são oferecidas outra vez.
+OK — um utilizador não confirma mensagens de outro.
+OK — identificador com caminho ignorado.
+OK — armazém recusa identificador com caminho.
+OK — confirmar apaga só essa mensagem.
+OK — confirmar duas vezes não tem efeito.
+OK — mensagem adiada fica guardada e volta a ser entregue.
+OK — nova ligação substitui a antiga e recebe o que ficou por confirmar.
+OK — mensagens novas seguem para a ligação nova.
+OK — 100 envios a um destinatário parado não bloqueiam o remetente.
+OK — vigia não fecha ligações dentro do limite.
+OK — vigia fecha a ligação parada sem perder mensagens.
+OK — no máximo 32 entregas por confirmar.
+OK — arranca depois de uma paragem abrupta e assina a retoma.
+OK — retoma indica as entradas que não estavam autenticadas.
+OK — linha interrompida preservada num ficheiro à parte.
+OK — um arranque normal não acrescenta outra retoma.
+OK — final forjado não é apresentado como autenticado.
+OK — RETOMA falsa rejeitada: 12,12,-.
+OK — RETOMA falsa rejeitada: 10,11,-.
+OK — RETOMA falsa rejeitada: 10,12,x.
+OK — cadeia inválida continua a impedir o arranque.
+OK — registo recusado não é alterado.
+OK — recusa liberta o trinco e repete o diagnóstico.
+OK — falha logo na primeira linha recuperada.
+OK — registo vazio não gera retoma.
+OK — segundo relay não abre o mesmo registo.
+OK — registo intacto depois da tentativa.
+OK — trinco libertado ao fechar.
+OK — mensagem nova aceite.
+OK — repetição reconhecida.
+OK — outro remetente não bloqueia o mesmo identificador.
+OK — a mesma conta não abre duas vezes.
+OK — repetição reconhecida após reiniciar.
+OK — linha interrompida não estraga as outras.
+OK — interrupção a meio não perde o registo.
+OK — registo continua depois da recuperação.
+OK — registo danificado é recusado, não ignorado.
+-> PASSOU
+
+== Permissões dos segredos ==
+-> PASSOU
+
+== Segunda Autoridade recusada ==
+A porta 8444 já está em uso. Há outra Autoridade a correr?
+-> PASSOU
+
+== Contas pela rede ==
+OK — conta criada.
+OK — a mesma conta não se cria duas vezes neste computador.
+OK — nome ocupado recusado a outra chave.
+OK — Autoridade emitiu e a resposta perdeu-se.
+OK — conta pendente não abre com outra palavra-passe.
+OK — repetir a criação recupera o nome e a chave.
+OK — nome de outra pessoa recusado.
+OK — recusa definitiva não deixa conta pendente.
+OK — em 10 pedidos simultâneos só um fica com o nome.
+OK — nomes inválidos nunca contam como conta existente.
+OK — nome com caminho não sai da pasta das contas.
+OK — palavra-passe errada recusada.
+OK — conta inexistente recusada.
+-> PASSOU
+
+== Permissões das contas ==
+-> PASSOU
+
+== Relay arranca sem perguntas ==
+-> PASSOU
+
+== Rede: guardar ==
+OK — TLS 1.3 estabelecido
+OK — mensagem online verificada pelo destinatário
+OK — mensagem offline 1 guardada
+OK — mensagem offline 2 guardada
+OK — mensagem offline 3 guardada
+OK — João não levanta mensagens do Cristiano
+OK — levantamento sem registo recusado
+OK — sessão de teste registada
+OK — pedido explícito da caixa alheia recusado
+OK — cliente sem certificado recusado pelo TLS
+Reinicia o relay e executa TesteRede levantar.
+-> PASSOU
+
+== Relay para com ponto assinado ==
+-> PASSOU
+
+== Relay volta a arrancar ==
+-> PASSOU
+
+== Rede: levantar depois do reinício ==
+OK — três mensagens persistiram ao reinício do relay
+OK — mensagem 1 verificada e na ordem certa
+OK — mensagem 2 verificada e na ordem certa
+OK — mensagem 3 verificada e na ordem certa
+OK — caixa esvaziada após levantamento
+OK — diretório de certificados persiste ao reinício
+-> PASSOU
+
+== Falhas de ligação ==
+OK — mensagem encaminhada fica guardada até ser confirmada.
+OK — volta a entrar com a ligação antiga pendurada e recebe a mensagem.
+OK — relay apaga a mensagem depois da confirmação.
+OK — envelope duplicado mostrado uma única vez.
+OK — envelope repetido recusado depois de reiniciar o cliente.
+OK — mensagem que não foi possível mostrar é adiada.
+OK — mensagem adiada continua no relay.
+OK — mensagem adiada é entregue no levantamento seguinte.
+OK — 200 envios a um destinatário que não lê: o mais lento demorou 176 ms.
+OK — caixa cheia recusada sem perder a sessão.
+OK — as 200 mensagens chegam todas, uma vez e por ordem.
+OK — nenhuma mensagem em duplicado.
+-> PASSOU
+
+== Segundo relay recusado ==
+O relay não pode continuar: a porta 8443 já está em uso. Há outro relay a correr?
+-> PASSOU
+
+== kill -9 e retoma assinalada ==
+Cadeia coerente: 451 entradas, 47 pontos de controlo válidos.
+AVISO: retoma após paragem abrupta (entrada 449): as entradas 442 a 448 não estavam autenticadas nessa altura.
+Último ponto assinado: seq=451
+Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+-> PASSOU
+
+== Relays falsos ==
+OK — aceite: relay verdadeiro.
+OK — relay falso rejeitado: emitido por outra CA com o mesmo nome.
+OK — relay falso rejeitado: certificado autoassinado.
+OK — relay falso rejeitado: certificado da CA emitido apenas para cliente.
+OK — relay falso rejeitado: certificado da Autoridade.
+-> PASSOU
+
+== Auditoria ==
+== Registo original ==
+Cadeia coerente: 451 entradas, 47 pontos de controlo válidos.
+AVISO: retoma após paragem abrupta (entrada 449): as entradas 442 a 448 não estavam autenticadas nessa altura.
+Último ponto assinado: seq=451
+Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+-> OK (esperado 0)
+
+== Entrada alterada ==
+REGISTO OU CERTIFICADO INVÁLIDO: linha 2: hash não corresponde (entrada alterada)
+-> OK (esperado 1)
+
+== Entrada removida ==
+REGISTO OU CERTIFICADO INVÁLIDO: linha 2: esperada a entrada 2, encontrada a 3 (entrada removida ou reordenada)
+-> OK (esperado 1)
+
+== Entradas reordenadas ==
+REGISTO OU CERTIFICADO INVÁLIDO: linha 2: esperada a entrada 2, encontrada a 3 (entrada removida ou reordenada)
+-> OK (esperado 1)
+
+-> PASSOU
+
+== Verificador aceita o certificado do relay ==
+Cadeia coerente: 0 entradas, 0 pontos de controlo válidos.
+AVISO: o final sem ponto assinado não está autenticado.
+Último ponto assinado: seq=0
+Guarde fora do relay a linha C completa e o certificado esperado do relay, para comparar verificações futuras.
+-> PASSOU
+
+== Verificador recusa certificado de cliente ==
+REGISTO OU CERTIFICADO INVÁLIDO: É necessário o certificado do servidor relay.
+-> PASSOU
+
+== Verificador recusa certificado da Autoridade ==
+REGISTO OU CERTIFICADO INVÁLIDO: O certificado não é o do relay.
+-> PASSOU
+
+== Verificador recusa certificado da CA ==
+REGISTO OU CERTIFICADO INVÁLIDO: É necessário o certificado do servidor relay.
+-> PASSOU
+
+TODOS OS TESTES PASSARAM.

@@ -6,15 +6,15 @@ Aplicação de mensagens em Java que permite trocar mensagens cifradas e assinad
 
 Desenvolvido por **João Pedro Soares de Oliveira** e **Cristiano Norberto Pereira Dias Miguel Saraiva**, na unidade curricular de Segurança Informática, lecionada por **Hélder Gomes**.
 
-O contexto atribuído ao grupo é uma organização humanitária com ligações intermitentes à rede: por isso o relay guarda as mensagens para destinatários desligados até estes as levantarem.
+O contexto atribuído ao Grupo 9 é uma organização humanitária com ligações intermitentes à rede. Serve apenas de enquadramento. O armazenamento de mensagens para destinatários desligados pertence ao núcleo comum do enunciado.
 
 ## Como funciona
 
-1. Para criar conta, o cliente gera o seu par de chaves e pede um certificado à Autoridade, provando que tem a chave privada. A chave privada nunca sai do computador do utilizador.
+1. Para criar conta, o cliente gera o seu par de chaves e pede um certificado à Autoridade, provando que tem a chave privada, que nunca sai do seu computador.
 2. O cliente e o relay autenticam-se mutuamente através de certificados, numa ligação TLS 1.3. O relay associa o registo à identidade do certificado apresentado.
 3. O remetente procura o destinatário e valida o respetivo certificado.
 4. O cliente cifra a mensagem com uma chave AES nova, protege essa chave para o destinatário e assina o envelope.
-5. O relay encaminha o envelope para o destinatário ligado ou guarda-o até este o levantar.
+5. O relay guarda sempre o envelope em disco e, se o destinatário estiver ligado, encaminha-o logo. Só o apaga depois de o destinatário confirmar que o tratou.
 6. O destinatário valida o certificado do remetente, verifica a assinatura e recupera o conteúdo.
 
 **TLS protege cada ligação ao relay. O envelope protege o conteúdo de cliente a cliente, incluindo perante o próprio relay.**
@@ -35,7 +35,7 @@ O contexto atribuído ao grupo é uma organização humanitária com ligações 
 | Dependências da implementação | Apenas bibliotecas do JDK |
 | Comunicação | `SSLSocket` / `SSLServerSocket`, sobre TCP |
 | Transporte | TLS 1.3 com autenticação mútua |
-| Certificados | X.509 v3 emitidos pela Autoridade do grupo (gerador DER próprio, só API pública do JDK) |
+| Certificados | X.509 v3 emitidos pela Autoridade (gerador DER próprio, só API pública do JDK); papel de cada um no OU |
 | Contas | PKCS12 cifrado com a palavra-passe pessoal (PBKDF2, 600 000 iterações) |
 | Chaves de identidade | RSA de 3072 bits |
 | Cifra do conteúdo | AES-256-GCM; nonce de 96 bits; etiqueta de 128 bits |
@@ -61,6 +61,7 @@ A demonstração corre **no mesmo computador**: relay em `localhost:8443`, Autor
 ```bash
 git clone git@github.com:cristiianoo/MensageiroSeguro.git
 cd MensageiroSeguro
+git switch entrega-final
 bash scripts/compilar.sh
 ```
 
@@ -73,8 +74,6 @@ bash scripts/arrancar-servidores.sh
 ```
 
 Arranca a **Autoridade** (em fundo) e o **relay**. No primeiro arranque, a Autoridade cria a CA do grupo e as identidades dos dois servidores; os segredos ficam em ficheiros só legíveis pelo dono (permissões 600, fora do git). Não é pedida nenhuma palavra-passe. `Ctrl+C` para os dois; o relay escreve um último ponto de controlo na auditoria.
-
-> Uma pasta `certificados` criada pelo antigo `gerar-certificados.sh` não é aproveitada: movê-la (`mv certificados certificados-antigos`) e arrancar de novo.
 
 ### 3. Criar conta e entrar
 
@@ -92,10 +91,12 @@ java -cp out pt.ua.estga.mensageiro.cliente.Cliente
 
 Na primeira vez, escolher um nome (3 a 32 caracteres: minúsculas, algarismos, `_` ou `-`) e uma palavra-passe pessoal (mínimo 8 caracteres), marcando **Criar conta nova** (na consola, responder `s`). O cliente:
 
-1. gera um par de chaves RSA de 3072 bits neste computador;
+1. gera um par de chaves RSA de 3072 bits neste computador e guarda-o já cifrado com a palavra-passe;
 2. envia à Autoridade o nome e a chave pública, assinados com a chave privada (prova de posse);
 3. confirma que o certificado recebido é da CA, para este nome e para esta chave;
 4. guarda a chave e o certificado em `certificados/contas/<nome>.p12`, cifrado com a palavra-passe.
+
+Se a ligação cair a meio, repetir com o mesmo nome e a mesma palavra-passe termina a criação.
 
 Nas vezes seguintes, basta o nome e a palavra-passe. **A palavra-passe não é enviada a ninguém**: só decifra o ficheiro da conta neste computador. Cada nome pertence a quem o pedir primeiro.
 
@@ -113,6 +114,10 @@ Na consola:
 | `sair` | Terminar o cliente |
 
 A consola e a janela usam a mesma `SessaoCliente` e podem falar uma com a outra.
+
+> `Envelope encaminhado` significa que o envelope está guardado e na fila de um destinatário ligado. Não é prova de receção. O cliente só confirma ao relay depois de verificar a mensagem, a mostrar e registar o seu identificador em `dados-cliente/<nome>/recebidas.log`; até lá, o relay volta a entregá-la.
+
+Uma conta só pode estar aberta num programa de cada vez em cada computador. Entrar de novo substitui uma ligação antiga que tenha ficado pendurada.
 
 ### 5. Mensagens para quem está desligado
 
@@ -145,37 +150,59 @@ java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
 | `src/pt/ua/estga/mensageiro/protocolo/` | Leitura e escrita das tramas |
 | `scripts/` | Compilação, arranque dos servidores e testes |
 | `certificados/` | Criado pela Autoridade e pelos clientes: CA, servidores, contas (fora do git) |
+| `dados-cliente/` | Criado pelo cliente: identificadores das mensagens recebidas (fora do git) |
 | `dados-relay/` | Criado pelo relay: caixas, diretório e auditoria (fora do git) |
 | `docs/` | Documento de arquitetura e relatório de ameaças (versões da entrega 1, 2 e final) |
 | `evidencias/` | Resultados de testes guardados |
 
 ## Verificação
 
-| Script | O que verifica |
+```bash
+bash scripts/testar-tudo.sh
+```
+
+Compila e corre todos os testes numa pasta temporária, com uma CA nova, sem tocar nos dados do projeto. As portas 8443 e 8444 têm de estar livres. Demora cerca de um minuto e meio e termina com código diferente de zero se algum falhar.
+
+| Teste | O que verifica |
 |---|---|
-| `testar-envelope.sh` | Recuperação; assinatura, cifra e metadados alterados; chave privada errada; corpo reassinado por terceiro; reencaminhamento para outro destinatário |
-| `testar-certificados.sh` | Rejeição de certificado de outro utilizador, do relay, da CA, de outra CA e adulterado |
-| `testar-contas.sh` | Pedido de conta válido aceite; prova de posse com outra chave, nome alterado, chave de 2048 bits, nome reservado ou inválido e assinatura adulterada rejeitados |
+| `testar-envelope.sh` | Recuperação; assinatura, cifra e metadados alterados; chave errada; reassinatura; reencaminhamento |
+| `testar-certificados.sh` | Certificado de outro utilizador, do relay, da CA, de outra CA e adulterado; papéis trocados |
+| `testar-contas.sh` | Prova de posse, nomes e tamanho da chave |
+| `testar-armazem.sh` | Armazém, limite de 200 mensagens, ordem, retoma da auditoria e limitação da truncagem |
+| `testar-robustez.sh` | Confirmação e reentrega, destinatário parado, repetições, retoma, segundo relay |
+| `TesteContasRede` | Nome ocupado, resposta perdida, pedidos simultâneos, nomes com caminhos |
+| `TesteRede` | Envio online, mensagens guardadas, reinício, caixa alheia, cliente sem certificado |
+| `TesteRobustezRede` | Ligação perdida, envelope repetido, mensagem adiada, destinatário que não lê |
+| `TesteRelayFalso` | Outra CA, autoassinado, certificado de cliente e da Autoridade |
 | `testar-auditoria.sh` | Registo íntegro aceite; entradas alteradas, removidas e reordenadas rejeitadas |
 
-O teste de integração das contas (servidores, criação de contas, mensagem guardada, erros) está em `evidencias/teste-integracao-contas.txt`.
-
-Demonstrados manualmente: rejeição de cliente sem certificado, de relay autoassinado e de servidor com certificado da CA emitido para cliente; armazenamento e levantamento depois de reiniciar o relay; um utilizador não levanta as mensagens de outro. Resultados em `evidencias/` e no relatório de ameaças.
+Os testes por rede criam as contas `teste-joao` e `teste-cristiano`; correr só em pastas de teste. Resultados da versão atual em `evidencias/teste-tudo.txt`; os restantes ficheiros são de versões anteriores.
 
 ## Limitações atuais
 
-- Sem controlo de repetição de envelopes, revogação ou renovação automática de certificados.
-- A criação de conta não confirma a identidade de quem a pede: cada nome fica para quem o pedir primeiro.
-- Quem esquecer a palavra-passe perde a conta (a chave privada só existe cifrada com ela) e o nome continua ocupado.
-- Os segredos dos servidores estão em ficheiros só legíveis pelo dono: quem tiver acesso ao disco do servidor tem as chaves. A Autoridade e o relay correm no mesmo computador nesta demonstração.
-- O histórico das conversas não é guardado entre sessões.
-- O levantamento apaga cada mensagem depois de a escrever na ligação, sem confirmação do cliente.
-- O administrador do relay pode truncar o registo de auditoria depois do último ponto de controlo, ou reescrevê-lo com a chave do relay; só um ponto de controlo guardado fora do relay o deteta.
+- Sem revogação ou renovação automática de certificados.
+- A deteção de repetições depende de `dados-cliente/`: apagar essa pasta faz o cliente esquecer o que já recebeu. O registo não é purgado.
+- Uma falha entre mostrar a mensagem e registar o identificador pode mostrá-la outra vez.
+- Se a resposta ao remetente se perder, o envelope pode ter ficado guardado; enviar de novo cria uma mensagem diferente.
+- Uma mensagem cujo remetente não possa ser validado fica guardada e ocupa lugar na caixa.
+- A confirmação de receção é dada pelo destinatário ao relay; o remetente não recebe prova de receção.
+- O administrador pode apresentar um prefixo antigo válido ou reescrever a auditoria com a chave do relay. Para detetar recuo ou divergência face a um histórico já observado, o auditor precisa de conservar fora do relay a linha de controlo completa (sequência, hash e assinatura) e o certificado esperado. A comparação externa não é automatizada. Um ponto antigo não impede falsificar eventos futuros com a chave comprometida.
+- Uma falha na auditoria recusa operações seguintes, mas não desfaz uma operação já executada antes dessa falha. Depois de uma paragem abrupta, o relay continua com uma entrada `RETOMA`, que indica as entradas que não estavam autenticadas; uma linha interrompida é preservada em `auditoria.log.fragmento-<sha256>`. Uma cadeia inválida continua a impedir o arranque. Um administrador que corte o ficheiro exatamente num ponto assinado não deixa rasto de `RETOMA`.
 - O registo de auditoria guarda o par remetente/destinatário de cada envio.
 - Sem sigilo futuro do envelope RSA.
 - O relay observa metadados e pode atrasar, descartar ou repetir envelopes.
 - Limites por trama e por caixa (200 mensagens), mas sem proteção completa contra negação de serviço.
-- Demonstração em `localhost`.
+- A criação de conta não confirma a identidade de quem a pede: cada nome fica para quem o pedir primeiro.
+- Quem esquecer a palavra-passe perde a conta, e o nome continua ocupado.
+- Os segredos dos servidores estão em ficheiros só legíveis pelo dono. **Nesta demonstração a Autoridade e o relay correm com o mesmo utilizador do sistema: um relay comprometido conseguiria ler a chave da CA.** A separação só protege com utilizadores ou máquinas diferentes.
+- Apagar a pasta `certificados/` cria uma CA nova: `dados-relay/` e as contas anteriores deixam de servir.
+- O histórico das conversas não é guardado entre sessões: uma mensagem já confirmada perde-se quando o cliente fecha (a janela avisa se houver mensagens por ler). Demonstração em `localhost`.
+
+## Documentos incluídos
+
+- `docs/Arquitetura_G09_Final.docx` e `docs/Ameacas_G09_Final.docx`: versão final, **por atualizar** com a confirmação de receção, a retoma da auditoria e as correções feitas depois de 23/11.
+- `docs/Arquitetura_G09_Entrega2.docx`, `docs/Ameacas_G09_Entrega2.docx` e `docs/VERIFICACAO_ENTREGA2.txt`: entrega 2, preservados (descrevem a versão sem contas).
+- `docs/Arquitetura_G09_Entrega1.docx` e `docs/Ameacas_G09_Entrega1.docx`: entrega 1, preservados.
 
 ## Entregas
 
@@ -188,7 +215,7 @@ Demonstrados manualmente: rejeição de cliente sem certificado, de relay autoas
 
 ## Cuidados com o repositório
 
-Não adicionar chaves privadas, palavras-passe, ficheiros PKCS12 ou certificados gerados para a demonstração. Esses ficheiros são criados localmente pelo script. Manter as exclusões adequadas no `.gitignore`.
+Não adicionar chaves privadas, palavras-passe, ficheiros PKCS12 ou certificados gerados para a demonstração. Esses ficheiros são criados localmente pela Autoridade e pelos clientes. Manter as exclusões adequadas no `.gitignore`.
 
 ## Utilização de IA
 

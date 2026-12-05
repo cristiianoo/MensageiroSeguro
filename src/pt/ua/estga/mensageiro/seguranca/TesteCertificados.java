@@ -25,7 +25,7 @@ public final class TesteCertificados {
                 CertificadoX509.Tipo.CLIENTE, ANO);
         X509Certificate relay = CertificadoX509.emitir(ca, chavesCA.getPrivate(),
                 gerador.generateKeyPair().getPublic(), "localhost",
-                CertificadoX509.Tipo.SERVIDOR, ANO);
+                CertificadoX509.Tipo.RELAY, ANO);
 
         // Outra CA, com o mesmo nome: um atacante que cria a sua própria CA.
         KeyPair chavesFalsa = gerador.generateKeyPair();
@@ -53,6 +53,20 @@ public final class TesteCertificados {
         // Mesmo nome, mesma estrutura, mas emitido por outra CA.
         rejeitar(joaoFalso.getEncoded(), "joao", ca,
                 "certificado de outra CA rejeitado");
+
+        X509Certificate autoridade = CertificadoX509.emitir(ca,
+                chavesCA.getPrivate(), gerador.generateKeyPair().getPublic(),
+                "localhost", CertificadoX509.Tipo.AUTORIDADE, ANO);
+        ValidacaoCertificado.exigirPapel(relay, CertificadoX509.Tipo.RELAY);
+        for (X509Certificate errado : new X509Certificate[] {autoridade, joao, ca}) {
+            try {
+                ValidacaoCertificado.exigirPapel(errado, CertificadoX509.Tipo.RELAY);
+            } catch (IllegalArgumentException esperado) {
+                continue;
+            }
+            throw new AssertionError("Papel de relay aceite indevidamente");
+        }
+        System.out.println("OK — Autoridade, cliente e CA não passam por relay.");
 
         // Bytes alterados.
         byte[] lixo = joao.getEncoded();

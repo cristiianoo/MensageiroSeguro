@@ -2,7 +2,6 @@ package pt.ua.estga.mensageiro.relay;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -74,39 +73,22 @@ public final class Relay {
             Arrays.fill(segredo, '\0');
         }
 
-        carregarDiretorio();
+        try {
+            servir(contexto, identidadeRelay);
+        } catch (Exception erro) {
+            // Sem isto, as threads já criadas mantinham o processo vivo.
+            System.err.println("O relay não pode continuar: "
+                    + descrever(erro));
+            System.exit(1);
+        }
+    }
 
-        sessoes = new SessoesRelay(
-                new ArmazemMensagens(DADOS.resolve("caixas")));
-        auditoria = new RegistoAuditoria(
-                DADOS.resolve("auditoria.log"),
-                identidadeRelay.chavePrivada());
+    private static void servir(
+            SSLContext contexto, IdentidadeLocal identidadeRelay)
+            throws Exception {
 
-        auditoria.registar("ARRANQUE");
-
-        ScheduledExecutorService relogio =
-                Executors.newSingleThreadScheduledExecutor();
-
-        relogio.scheduleAtFixedRate(() -> {
-            try {
-                auditoria.pontoDeControlo();
-            } catch (Exception erro) {
-                System.err.println("Ponto de controlo falhou: "
-                        + erro.getMessage());
-            }
-        }, SEGUNDOS_ENTRE_PONTOS, SEGUNDOS_ENTRE_PONTOS, TimeUnit.SECONDS);
-
-        // Ctrl+C: fecha a cadeia com um último ponto de controlo.
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            relogio.shutdownNow();
-            auditoria.registar("PARAGEM");
-            try {
-                auditoria.close();
-            } catch (IOException ignorado) {
-                // Estamos a terminar.
-            }
-        }));
-
+        // A porta é aberta antes de tocar na auditoria: um segundo relay
+        // falha aqui, sem escrever nada.
         try (SSLServerSocket servidor = (SSLServerSocket)
                     contexto.getServerSocketFactory().createServerSocket(
                             Caminhos.PORTA_RELAY, 50,
@@ -116,6 +98,43 @@ public final class Relay {
 
             servidor.setEnabledProtocols(new String[] {"TLSv1.3"});
             servidor.setNeedClientAuth(true);
+
+            carregarDiretorio();
+
+            sessoes = new SessoesRelay(
+                    new ArmazemMensagens(DADOS.resolve("caixas")));
+            auditoria = new RegistoAuditoria(
+                    DADOS.resolve("auditoria.log"),
+                    identidadeRelay.chavePrivada(),
+                    identidadeRelay.certificado().getPublicKey());
+
+            auditoria.registar("ARRANQUE");
+
+            ScheduledExecutorService relogio =
+                    Executors.newSingleThreadScheduledExecutor();
+
+            relogio.scheduleAtFixedRate(() -> {
+                try {
+                    auditoria.pontoDeControlo();
+                } catch (Exception erro) {
+                    System.err.println("Ponto de controlo falhou: "
+                            + erro.getMessage());
+                }
+            }, SEGUNDOS_ENTRE_PONTOS, SEGUNDOS_ENTRE_PONTOS, TimeUnit.SECONDS);
+
+            relogio.scheduleWithFixedDelay(() -> sessoes.fecharBloqueadas(
+                    LigacaoCliente.LIMITE_ESCRITA_NANOS), 1, 1, TimeUnit.SECONDS);
+
+            // Ctrl+C: fecha a cadeia com um último ponto de controlo.
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                relogio.shutdownNow();
+                try {
+                    auditoria.registar("PARAGEM");
+                    auditoria.close();
+                } catch (Exception ignorado) {
+                    // Estamos a terminar.
+                }
+            }));
 
             System.out.println(
                     "Relay à escuta na porta 8443, apenas neste computador.");
@@ -130,10 +149,12 @@ public final class Relay {
     private static void atender(SSLSocket cliente) {
 
         String identidadeSessao = null;
-        DataOutputStream saidaSessao = null;
+        LigacaoCliente ligacao = null;
 
         try (cliente) {
             cliente.setSoTimeout(10_000);
+            // Sem isto, close() espera sem limite por uma escrita parada.
+            cliente.setSoLinger(true, 1);
 
             try {
                 cliente.startHandshake();
@@ -155,16 +176,18 @@ public final class Relay {
 
             DataInputStream entrada =
                     new DataInputStream(cliente.getInputStream());
-            DataOutputStream saida =
-                    new DataOutputStream(cliente.getOutputStream());
+            LigacaoCliente saida = new LigacaoCliente(cliente);
 
             identidadeSessao = identidade;
-            saidaSessao = saida;
+            ligacao = saida;
+            sessoes.abrir(saida);
 
             boolean registado = false;
 
             while (true) {
                 Protocolo.Mensagem pedido = Protocolo.receber(entrada);
+                // Sem auditoria, esta sessão deixa de aceitar operações.
+                auditoria.exigirOperacional();
 
                 switch (pedido.tipo()) {
                     case Protocolo.REGISTAR -> {
@@ -187,10 +210,8 @@ public final class Relay {
                             continue;
                         }
 
-                        if (!registado && !sessoes.adicionar(identidade, saida)) {
-                            responderTexto(saida, Protocolo.ERRO,
-                                    "Já existe uma ligação para este utilizador.");
-                            continue;
+                        if (!registado) {
+                            sessoes.adicionar(identidade, saida);
                         }
 
                         if (anterior == null) {
@@ -228,10 +249,8 @@ public final class Relay {
                             responderTexto(saida, Protocolo.ERRO,
                                     "Utilizador não encontrado.");
                         } else {
-                            synchronized (saida) {
-                                Protocolo.enviar(saida, Protocolo.CERTIFICADO,
-                                        encontrado.getEncoded());
-                            }
+                            saida.enviar(Protocolo.CERTIFICADO,
+                                    encontrado.getEncoded());
                         }
                     }
 
@@ -256,7 +275,7 @@ public final class Relay {
                                     resultado.name());
 
                             responderTexto(saida, Protocolo.SUCESSO,
-                                    resultado == SessoesRelay.Resultado.ENTREGUE
+                                    resultado == SessoesRelay.Resultado.ENCAMINHADO
                                             ? "Envelope encaminhado."
                                             : "Destinatário desligado: "
                                               + "envelope guardado no relay.");
@@ -288,6 +307,20 @@ public final class Relay {
                                 "Mensagens levantadas: " + entregues);
                     }
 
+                    case Protocolo.CONFIRMAR -> {
+                        // Sem resposta, para não se misturar com as dos
+                        // pedidos. Se se perder, a entrega repete-se e o
+                        // cliente reconhece-a.
+                        if (!registado) {
+                            throw new IOException(
+                                    "Confirmação sem registo da ligação.");
+                        }
+                        if (sessoes.confirmar(
+                                identidade, saida, pedido.dados())) {
+                            auditoria.registar("CONFIRMACAO", identidade);
+                        }
+                    }
+
                     default -> responderTexto(saida, Protocolo.ERRO,
                             "Tipo de pedido desconhecido.");
                 }
@@ -300,8 +333,8 @@ public final class Relay {
                     + erro.getClass().getSimpleName()
                     + " — " + erro.getMessage());
         } finally {
-            if (identidadeSessao != null && saidaSessao != null) {
-                sessoes.remover(identidadeSessao, saidaSessao);
+            if (ligacao != null) {
+                sessoes.remover(identidadeSessao, ligacao);
             }
         }
     }
@@ -322,14 +355,13 @@ public final class Relay {
                 String identidade = obterIdentidade(certificado);
 
                 try {
-                    // Certificados de uma CA anterior (ou expirados) não
-                    // podem continuar a ocupar o nome.
+                    // De uma CA anterior ou expirado: não ocupa o nome, mas
+                    // o ficheiro fica. Só um novo registo o substitui.
                     ValidacaoCertificado.validarUtilizador(
                             certificado.getEncoded(), identidade);
                 } catch (Exception invalido) {
                     System.out.println("Ignorado no diretório: " + identidade
                             + " (" + invalido.getMessage() + ")");
-                    Files.delete(ficheiro);
                     continue;
                 }
 
@@ -381,17 +413,23 @@ public final class Relay {
         return identidade;
     }
 
+    private static String descrever(Exception erro) {
+        if (erro instanceof java.net.BindException) {
+            return "a porta 8443 já está em uso. Há outro relay a correr?";
+        }
+        String causa = erro.getCause() == null
+                ? "" : " Causa: " + erro.getCause().getMessage();
+        return erro.getMessage() + causa;
+    }
+
     private static boolean identificadorValido(String valor) {
         return valor != null && valor.matches("[a-z0-9_-]{1,32}");
     }
 
     private static void responderTexto(
-            DataOutputStream saida, int tipo, String texto)
-            throws Exception {
+            LigacaoCliente saida, int tipo, String texto)
+            throws IOException {
 
-        synchronized (saida) {
-            Protocolo.enviar(saida, tipo,
-                    texto.getBytes(StandardCharsets.UTF_8));
-        }
+        saida.enviar(tipo, texto.getBytes(StandardCharsets.UTF_8));
     }
 }

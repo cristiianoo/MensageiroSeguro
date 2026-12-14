@@ -1,0 +1,24 @@
+VALIDAÇÃO FINAL NO macOS — GRUPO 9
+Data: 14/12/2026
+Comando: bash scripts/testar-tudo.sh
+
+Resumo dos resultados apresentados no Terminal e disponibilizados no chat.
+Este ficheiro não é uma transcrição integral nem uma nova execução dos testes.
+A bateria apresentada terminou com: TODOS OS TESTES PASSARAM.
+
+Validações apresentadas:
+- Compilação; envelope; certificados e prova de posse nos pedidos de conta.
+- Armazenamento, confirmações, reentrega e supressão de repetições.
+- Troca online e levantamento offline após reinício, com ordem preservada.
+- Controlo de acesso à caixa e recusa de clientes sem certificado.
+- Recuperação após interrupção abrupta do relay.
+- Rejeição de servidores falsos e certificados com papel incorreto.
+- Auditoria: alteração, remoção, reordenação e comparação com âncora externa.
+- Limites de ligações e destinatário que deixa de ler.
+- Simulação de pasta da CA inacessível com permissões 000.
+
+Limites da validação:
+A simulação de permissões não prova isolamento entre utilizadores no macOS.
+O script separar-autoridade.sh usa comandos de Linux.
+O aviso RETOMA sobre eventos sem assinatura anterior é uma limitação esperada,
+identificada pelo teste, e não uma prova retroativa da origem desses eventos.

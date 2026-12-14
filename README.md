@@ -75,9 +75,9 @@ bash scripts/arrancar-servidores.sh
 
 Arranca a **Autoridade** (em fundo) e o **relay**. No primeiro arranque, a Autoridade cria a CA do grupo e as identidades dos dois servidores; os segredos ficam em ficheiros só legíveis pelo dono (permissões 600, fora do git). Não é pedida nenhuma palavra-passe. `Ctrl+C` para os dois; o relay escreve um último ponto de controlo na auditoria.
 
-#### Separar a CA do relay (recomendado para a demonstração)
+#### Separar a CA do relay (Linux)
 
-Por omissão, a Autoridade e o relay correm com o teu utilizador do sistema, e um relay comprometido conseguiria ler a chave da CA. Para o impedir, depois do primeiro arranque e com os servidores parados:
+Por omissão, a Autoridade e o relay correm com o teu utilizador do sistema, e um relay comprometido conseguiria ler a chave da CA. O script seguinte usa `useradd` e destina-se a Linux. No macOS, o arranque normal mantém os dois processos com o mesmo utilizador; não demonstra isolamento da chave da CA. Em Linux, depois do primeiro arranque e com os servidores parados:
 
 ```bash
 bash scripts/separar-autoridade.sh
@@ -149,14 +149,23 @@ bash scripts/testar-auditoria.sh
 Verifica o registo real e três cópias adulteradas (entrada alterada, removida e reordenada). O verificador pode ser usado diretamente; o auditor guarda uma **âncora** (a última linha `C` vista) fora do relay e usa-a na verificação seguinte:
 
 ```bash
-V="java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria dados-relay/auditoria.log certificados/publicos/relay.crt certificados/publicos/ca-grupo09.crt"
-$V --guardar-ancora ~/ancora-auditoria.txt        # primeira vez
-$V --ancora ~/ancora-auditoria.txt --guardar-ancora ~/ancora-auditoria.txt   # seguintes
+# Primeira verificação: guardar a âncora fora do relay.
+java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
+  dados-relay/auditoria.log certificados/publicos/relay.crt \
+  certificados/publicos/ca-grupo09.crt \
+  --guardar-ancora "$HOME/ancora-auditoria.txt"
+
+# Verificações seguintes: comparar com a âncora e atualizá-la.
+java -cp out pt.ua.estga.mensageiro.auditoria.VerificadorAuditoria \
+  dados-relay/auditoria.log certificados/publicos/relay.crt \
+  certificados/publicos/ca-grupo09.crt \
+  --ancora "$HOME/ancora-auditoria.txt" \
+  --guardar-ancora "$HOME/ancora-auditoria.txt"
 ```
 
-Sem âncora, um registo cortado exatamente num ponto assinado, ou reescrito com a chave do relay, parece íntegro. Com âncora, o verificador termina com erro: «registo truncado» ou «o histórico diverge da âncora». A âncora tem de estar onde o administrador do relay não chegue.
+Sem âncora, um registo cortado exatamente num ponto assinado, ou reescrito com a chave do relay, parece íntegro. Com âncora, deteta cortes anteriores ao ponto guardado e alterações do histórico coberto por esse ponto: «registo truncado» ou «o histórico diverge da âncora». Não deteta, por si só, a remoção ou reescrita de eventos posteriores à âncora por quem tenha a chave do relay. A âncora tem de estar onde o administrador do relay não chegue.
 
-> `Envelope encaminhado` confirma escrita na ligação do destinatário. Não constitui confirmação de aceitação ou leitura da mensagem.
+> `Envelope encaminhado` confirma que o envelope foi guardado e colocado na fila de envio ao destinatário ligado. Não constitui confirmação de aceitação ou leitura da mensagem.
 
 ## Estrutura
 
@@ -239,4 +248,4 @@ Não adicionar chaves privadas, palavras-passe, ficheiros PKCS12 ou certificados
 
 ## Utilização de IA
 
-Foram utilizados ChatGPT e Claude (Claude Code) para apoiar explicações, planeamento, propostas de código, testes, revisão e documentação. Os resultados têm de ser revistos e validados pelos elementos do grupo. A declaração formal de utilização de IA será completada no relatório final, conforme o modelo do docente.
+A equipa utilizou ChatGPT e Claude como apoio ao desenvolvimento, testes e documentação. A validação incluiu a execução de testes no macOS e a verificação de mensagens online e offline, persistência após reinício, certificados e auditoria. A declaração de utilização de IA consta da secção 7 de docs/Ameacas_G09_Final.docx.
